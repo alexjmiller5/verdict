@@ -202,7 +202,8 @@ views updates browser history, and reload and Back/Forward preserve the selected
 view. Both views use the available reading width by default and share a Centered
 view / Full width toggle, also available on standalone reviews. The preference is
 stored in browser local storage. The index reserves a root scrollbar so mode changes do not add a scrollbar shift.
-Feed contains only open reviews, each with a title link opening its standalone
+Feed starts with every review collapsed on each fresh load; expanding a post
+reveals its existing frame and review controls. Feed contains only open reviews, each with a title link opening its standalone
 page in a separate tab and its own same-origin iframe. Author styles, relative
 assets, selectors, comments and save queues remain isolated in that frame.
 One shared right sidebar shows the controls of the review currently in view.

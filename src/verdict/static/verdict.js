@@ -147,9 +147,9 @@
           if (feed.querySelector(`[data-review="${row.dataset.review}"]`)) return;
           const link = row.querySelector("a");
           const post = el("article", { class: "vd-feed-post", "data-review": row.dataset.review });
-          const frame = el("iframe", { class: "vd-feed-frame", src: link.getAttribute("href"), title: link.textContent });
+          const frame = el("iframe", { class: "vd-feed-frame", src: link.getAttribute("href"), title: link.textContent, hidden: "" });
           const title = el("a", { href: link.getAttribute("href"), target: "_blank", rel: "noopener" }, link.textContent);
-          const fold = el("button", { type: "button", class: "vd-post-toggle", "aria-label": `Collapse ${link.textContent}`, "aria-expanded": "true", "aria-controls": `vd-post-${row.dataset.review}`,
+          const fold = el("button", { type: "button", class: "vd-post-toggle", "aria-label": `Expand ${link.textContent}`, "aria-expanded": "false", "aria-controls": `vd-post-${row.dataset.review}`,
             onclick: () => {
               const scroll = scrollY;
               if (!frame.hidden) {
@@ -162,13 +162,14 @@
               fold.setAttribute("aria-expanded", String(!frame.hidden));
               fold.textContent = frame.hidden ? "Expand" : "Collapse";
               fold.setAttribute("aria-label", `${frame.hidden ? "Expand" : "Collapse"} ${link.textContent}`);
+              if (!frame.hidden && !activePost) activate(post);
             }
-          }, "Collapse");
+          }, "Expand");
           frame.id = `vd-post-${row.dataset.review}`;
           post.append(el("h2", {}, title, fold), frame);
           frame.addEventListener("verdict:controls", () => {
             frame.verdictSetWidth?.(index.classList.contains("vd-full-width"));
-            if (!activePost || activePost === post) activate(post);
+            if (!frame.hidden && (!activePost || activePost === post)) activate(post);
           });
           frame.addEventListener("verdict:controls-change", syncRail);
           frame.addEventListener("verdict:width", (event) => applyWidth(event.detail.wide));

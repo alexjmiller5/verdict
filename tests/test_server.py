@@ -1263,7 +1263,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const outer=document.querySelector('iframe');
  while(!outer.contentDocument?.querySelector('[data-view=feed]')) await pause(50);
  const d=outer.contentDocument;
- const scrollStyle=d.createElement('style');scrollStyle.textContent='::-webkit-scrollbar{width:16px}';d.head.append(scrollStyle);const listBounds=d.querySelector('.vd-index').getBoundingClientRect();d.querySelector('[data-view=feed]').click();const feedBounds=d.querySelector('.vd-index').getBoundingClientRect();const sameWidth=listBounds.width===feedBounds.width&&listBounds.x===feedBounds.x;
+ const scrollStyle=d.createElement('style');scrollStyle.textContent='::-webkit-scrollbar{width:16px}';d.head.append(scrollStyle);const listBounds=d.querySelector('.vd-index').getBoundingClientRect();d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();const feedBounds=d.querySelector('.vd-index').getBoundingClientRect();const sameWidth=listBounds.width===feedBounds.width&&listBounds.x===feedBounds.x;
  const frames=()=>[...d.querySelectorAll('.vd-feed-frame')];
  while(frames().length!==3||frames().some(f=>!f.verdictControls?.querySelector('.vd-general')))await pause(50);
  const [a,b,c]=frames(),ad=a.contentDocument,bd=b.contentDocument,cd=c.contentDocument;
@@ -1273,7 +1273,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  input(a.verdictControls,'.vd-general','First general');input(b.verdictControls,'.vd-general','Second general');
  await pause(1000);
  const title=d.querySelector('.vd-feed-post h2 a').getAttribute('href');
- d.querySelector('[data-view=list]').focus();d.querySelector('[data-view=list]').click();d.querySelector('[data-view=feed]').focus();d.querySelector('[data-view=feed]').click();
+ d.querySelector('[data-view=list]').focus();d.querySelector('[data-view=list]').click();d.querySelector('[data-view=feed]').focus();d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  const retained=sameBox===ad.querySelector('.vd-slot textarea')&&sameBox.value==='First answer';const restoredFocus=b.verdictControls.querySelector('.vd-general').ownerDocument.activeElement===b.verdictControls.querySelector('.vd-general');
  let fail=true,failDone='MODE'==='done',release,started;const startedSave=new Promise(r=>started=r),real=a.contentWindow.fetch.bind(a.contentWindow);
  a.contentWindow.fetch=(url,opts)=>{if(opts?.method==='PUT'&&JSON.parse(opts.body).status==='done'&&failDone){failDone=false;return Promise.resolve(new a.contentWindow.Response('{}',{status:503}));}if(String(url).endsWith('/state')&&opts?.method==='PUT'&&!JSON.parse(opts.body).status){started();return new Promise(resolve=>release=()=>resolve(fail?new a.contentWindow.Response('{}',{status:503}):real(url,opts)));}return real(url,opts)};
@@ -1336,7 +1336,7 @@ const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
  const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-view=feed]'))await pause(50);
- const d=f.contentDocument;d.querySelector('[data-view=feed]').click();
+ const d=f.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  while(d.querySelectorAll('.vd-feed-frame').length!==2||[...d.querySelectorAll('.vd-feed-frame')].some(x=>!x.verdictControls?.querySelector('.vd-general')))await pause(50);
  const [a,b]=d.querySelectorAll('.vd-feed-frame'),ad=a.contentDocument,bd=b.contentDocument;
  const target=d.querySelector('.vd-feed-post h2 a').target;
@@ -1374,7 +1374,7 @@ const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
  const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-view=feed]'))await pause(50);
- const d=f.contentDocument;d.querySelector('[data-view=feed]').click();
+ const d=f.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  while(!d.querySelector('.vd-feed-frame')?.verdictControls?.querySelector('.vd-general'))await pause(50);
  const frame=d.querySelector('.vd-feed-frame'),doc=frame.contentDocument;
  let release,started;const saving=new Promise(r=>started=r);
@@ -1428,7 +1428,7 @@ const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
  const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
- const d=outer.contentDocument,w=outer.contentWindow,resizeCallbacks=new Map(),OriginalObserver=w.ResizeObserver;w.ResizeObserver=class extends OriginalObserver{constructor(callback){super(callback);this.replay=callback}observe(target){resizeCallbacks.set(target,this.replay);super.observe(target)}};d.querySelector('[data-view=feed]').click();
+ const d=outer.contentDocument,w=outer.contentWindow,resizeCallbacks=new Map(),OriginalObserver=w.ResizeObserver;w.ResizeObserver=class extends OriginalObserver{constructor(callback){super(callback);this.replay=callback}observe(target){resizeCallbacks.set(target,this.replay);super.observe(target)}};d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  for(let i=0;i<80&&(d.querySelectorAll('.vd-feed-frame').length!==2||[...d.querySelectorAll('.vd-feed-frame')].some(f=>!f.contentDocument?.querySelector('.vd-slot')));i++)await pause(30);
  if(d.querySelectorAll('.vd-feed-frame').length!==2){document.body.dataset.result=JSON.stringify({error:d.body.innerHTML});return;}
  const [a,b]=d.querySelectorAll('.vd-feed-frame'),sidebar=d.querySelector('.vd-feed-sidebar');
@@ -1539,6 +1539,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const hiddenInList=toolbar.getBoundingClientRect().height===0;d.querySelector('[data-view=feed]').click();
  while(d.querySelectorAll('.vd-feed-frame').length!==3||[...d.querySelectorAll('.vd-feed-frame')].some(f=>!f.verdictControls?.querySelector('.vd-general')))await pause(30);
  const frames=[...d.querySelectorAll('.vd-feed-frame')],collapse=toolbar.querySelector('[data-feed-fold=collapse]'),expand=toolbar.querySelector('[data-feed-fold=expand]');
+ const initiallyCollapsed=frames.every(f=>f.hidden)&&frames.every(f=>f.closest('article').querySelector('.vd-post-toggle').getAttribute('aria-expanded')==='false')&&d.querySelector('.vd-feed-sidebar').hidden;expand.click();await pause(100);
  const boxes=frames.map(f=>f.contentDocument.querySelector('.vd-slot textarea')),notes=frames.map(f=>f.verdictControls.querySelector('.vd-general')),bars=frames.map(f=>f.verdictControls),folds=frames.map(f=>f.closest('article').querySelector('.vd-post-toggle'));
  let release,started;const saving=new Promise(r=>started=r),last=frames[2],real=last.contentWindow.fetch.bind(last.contentWindow);
  last.contentWindow.fetch=(u,o)=>o?.method==='PUT'?new Promise(resolve=>{release=()=>resolve(real(u,o));started()}):real(u,o);
@@ -1550,7 +1551,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const retained=frames.every((f,i)=>boxes[i]===f.contentDocument.querySelector('.vd-slot textarea')&&notes[i]===f.verdictControls.querySelector('.vd-general')&&bars[i]===f.verdictControls&&boxes[i].value==='Answer '+i&&notes[i].value==='Note '+i);
  release();await pause(200);last.contentWindow.fetch=real;
  const pick=d.querySelector('[aria-label="Jump to review"]');pick.value=last.closest('article').dataset.review;pick.dispatchEvent(new Event('change'));await pause(100);folds[2].focus();const finalBefore={scroll:w.scrollY,top:folds[2].getBoundingClientRect().top};folds[2].click();await pause(100);const finalCollapsed=w.scrollY===finalBefore.scroll&&Math.abs(folds[2].getBoundingClientRect().top-finalBefore.top)<1;folds[2].click();await pause(100);const finalExpanded=w.scrollY===finalBefore.scroll&&Math.abs(folds[2].getBoundingClientRect().top-finalBefore.top)<1;
- document.body.dataset.result=JSON.stringify({controls:true,hiddenInList,top:feed.firstElementChild===toolbar&&toolbar.getBoundingClientRect().bottom<=feed.querySelector('.vd-feed-post').getBoundingClientRect().top,labels:[collapse.textContent,expand.textContent],collapsed,collapseStable,idempotentCollapse,individual,expanded,expandFocus,retained,finalCollapsed,finalExpanded,overflow:d.documentElement.scrollWidth>w.innerWidth,posts:feed.querySelectorAll('.vd-feed-post').length});
+ document.body.dataset.result=JSON.stringify({controls:true,initiallyCollapsed,hiddenInList,top:feed.firstElementChild===toolbar&&toolbar.getBoundingClientRect().bottom<=feed.querySelector('.vd-feed-post').getBoundingClientRect().top,labels:[collapse.textContent,expand.textContent],collapsed,collapseStable,idempotentCollapse,individual,expanded,expandFocus,retained,finalCollapsed,finalExpanded,overflow:d.documentElement.scrollWidth>w.innerWidth,posts:feed.querySelectorAll('.vd-feed-post').length});
 })().catch(e=>document.body.dataset.result=JSON.stringify({error:String(e)}));
 </script></body></html>"""
 
@@ -1572,6 +1573,7 @@ def test_feed_bulk_controls_preserve_posts_drafts_focus_and_final_scroll(server,
     httpx.post(f"{base}/api/reviews/{driver['id']}/close")
     result = browser_result(driver["url"], tmp_path, 5000)
     assert result.get("controls"), result
+    assert result["initiallyCollapsed"], result
     assert result["hiddenInList"] and result["top"] and not result["overflow"], result
     assert result["labels"] == ["Collapse all", "Expand all"]
     assert all(
@@ -1587,7 +1589,7 @@ def test_feed_bulk_controls_preserve_posts_drafts_focus_and_final_scroll(server,
             "finalCollapsed",
             "finalExpanded",
         ]
-    ), result
+    ), json.dumps(result)
     assert result["posts"] == 3
     for i, review in enumerate(reviews):
         state = httpx.get(f"{base}/api/reviews/{review['id']}").json()
@@ -1601,7 +1603,7 @@ def test_empty_feed_bulk_controls_are_disabled(server, tmp_path):
     base, _ = server
     page = rb"""<html><body><iframe src="BASE/list"></iframe><script>
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
-(async()=>{while(!document.querySelector('iframe').contentDocument?.querySelector('[data-view=feed]'))await new Promise(r=>setTimeout(r,30));const d=document.querySelector('iframe').contentDocument;d.querySelector('[data-view=feed]').click();document.body.dataset.result=JSON.stringify({buttons:[...d.querySelectorAll('.vd-feed-actions button')].map(b=>({disabled:b.disabled,type:b.type,controls:b.getAttribute('aria-controls')})),posts:d.querySelectorAll('.vd-feed-post').length})})()</script></body></html>"""
+(async()=>{while(!document.querySelector('iframe').contentDocument?.querySelector('[data-view=feed]'))await new Promise(r=>setTimeout(r,30));const d=document.querySelector('iframe').contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();document.body.dataset.result=JSON.stringify({buttons:[...d.querySelectorAll('.vd-feed-actions button')].map(b=>({disabled:b.disabled,type:b.type,controls:b.getAttribute('aria-controls')})),posts:d.querySelectorAll('.vd-feed-post').length})})()</script></body></html>"""
     driver = publish(base, files={"index.html": page.replace(b"BASE", base.encode())})
     httpx.post(f"{base}/api/reviews/{driver['id']}/close")
     result = browser_result(driver["url"], tmp_path, 2000)
@@ -1652,7 +1654,7 @@ def test_tab_shortcut_requires_two_deliberate_presses_and_shows_hints(server, tm
 FEED_SHORTCUT_DRIVER = rb"""<html><body><iframe src="BASE/list"></iframe><script>
 const realFetch=window.fetch;window.fetch=(u,o)=>realFetch(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);const d=outer.contentDocument;d.querySelector('[data-view=feed]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
+(async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);const d=outer.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
 const frame=d.querySelector('.vd-feed-frame'),child=frame.contentDocument,notes=frame.verdictControls.querySelector('.vd-general'),answer=child.querySelector('.vd-slot textarea');answer.value='Feed answer';answer.dispatchEvent(new Event('input'));notes.value='Feed note';notes.dispatchEvent(new Event('input'));
 const target='FOCUS'==='index'?d.querySelector('h1'):'FOCUS'==='content'?child.querySelector('main'):notes;target.tabIndex=0;target.focus();const down=n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:false,bubbles:true,cancelable:true})),up=n=>n.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',metaKey:true,bubbles:true}));
 down(target);const dialog=d.querySelector('.vd-confirm');if(!dialog){document.body.dataset.result=JSON.stringify({opened:false});return;}down(dialog);await pause(50);const heldSafe=d.querySelectorAll('.vd-confirm').length===1&&d.querySelectorAll('.vd-feed-post').length===1;up(dialog);down(dialog);await pause(600);const saved=await realFetch('BASE/api/reviews/'+frame.src.split('/')[4]).then(r=>r.json());document.body.dataset.result=JSON.stringify({opened:true,heldSafe,posts:d.querySelectorAll('.vd-feed-post').length,saved});
@@ -1820,7 +1822,7 @@ def test_feed_does_not_leave_viewport_gap_after_folding(server, tmp_path, width)
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
-const d=f.contentDocument,w=f.contentWindow;d.querySelector('[data-view=feed]').click();while(d.querySelectorAll('.vd-feed-frame').length!==3||[...d.querySelectorAll('.vd-feed-frame')].some(f=>!f.verdictControls))await pause(30);await pause(150);
+const d=f.contentDocument,w=f.contentWindow;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(d.querySelectorAll('.vd-feed-frame').length!==3||[...d.querySelectorAll('.vd-feed-frame')].some(f=>!f.verdictControls))await pause(30);await pause(150);
 const feed=d.querySelector('#vd-feed'),folds=[...d.querySelectorAll('.vd-post-toggle')];const gap=()=>parseFloat(w.getComputedStyle(feed).paddingBottom);
 const initial=gap();folds[0].click();await pause(100);const middle=gap();folds[0].click();await pause(100);const expanded=gap();
 const last=folds.at(-1);last.scrollIntoView({block:'start'});await pause(100);const before=last.getBoundingClientRect().top;last.click();await pause(100);const stable=Math.abs(last.getBoundingClientRect().top-before)<1;
@@ -1831,7 +1833,7 @@ document.body.dataset.result=JSON.stringify({initial,middle,expanded,stable,afte
     )
     httpx.post(f"{base}/api/reviews/{driver['id']}/close")
     result = browser_result(driver["url"], tmp_path, 5000)
-    assert result["stable"], result
+    assert result.get("stable"), result
     for stage in ["initial", "middle", "expanded", "afterReading", "reexpanded", "frameReading"]:
         assert result[stage] == 0, result
 
@@ -1850,7 +1852,7 @@ def test_feed_question_note_banner_uses_outer_viewport(server, tmp_path, width):
 const realFetch=window.fetch;window.fetch=(url,opts)=>realFetch(String(url).replace(/wait=\\d+/, "wait=0"),opts);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
-const d=outer.contentDocument,w=outer.contentWindow;d.querySelector('[data-view=feed]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
+const d=outer.contentDocument,w=outer.contentWindow;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
 const frame=d.querySelector('.vd-feed-frame'),child=frame.contentDocument;child.querySelector('.vd-note').click();await pause(30);
 const sheet=d.querySelector('.vd-sheet:not(.vd-confirm)');if(!sheet){document.body.dataset.result=JSON.stringify({banner:false});return;}
 const rect=sheet.getBoundingClientRect(),box=sheet.querySelector('textarea');const visible=rect.top>=0&&rect.bottom<=w.innerHeight+1,focused=d.activeElement===box;
@@ -1898,7 +1900,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const wide=d.querySelector('.vd-index').getBoundingClientRect().width;
  toggle.click();
  const centered=d.querySelector('.vd-index').getBoundingClientRect().width;
- d.querySelector('[data-view=feed]').click();
+ d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  const feedPath=w.location.pathname,feedVisible=!d.querySelector('#vd-feed').hidden;
  w.location.reload();await pause(100);await ready();d=frame.contentDocument;w=frame.contentWindow;
  const reloadedFeed=!d.querySelector('#vd-feed').hidden;
