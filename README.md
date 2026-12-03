@@ -62,3 +62,23 @@ Configuration is `VERDICT_*` environment variables: `VERDICT_URL` (client),
 `VERDICT_PURGE_DAYS` for compatibility with older servers.
 
 See [AGENTS.md](AGENTS.md) for the architecture, page contract and API.
+
+## Local Cloudflare pilot
+
+Run the synthetic-only pilot with Wrangler and the installed Verdict CLI on
+PATH. Use the Chrome executable to exercise the real standalone reviewer in
+an isolated browser profile.
+
+```sh
+uv run scripts/cloud-pilot-smoke.py --browser /path/to/chrome
+```
+
+The runner builds the browser asset module in a temporary directory and uses
+Wrangler's local Access simulation, D1 and R2. It verifies denied anonymous
+requests and the publish, submit, wait, show and close round trip. The pilot
+Worker exposes a deliberately small review API and accepts requests only in
+the local pilot configuration with a matching Access audience.
+
+For a hosted pilot, use Verdict-owned resources and scoped deploy, browser
+and CLI identities. Prove those identities, denial through alternative
+hostnames, and the live synthetic round trip before proposing a data cutover.
