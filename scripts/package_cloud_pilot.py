@@ -4,8 +4,10 @@ import argparse
 import base64
 import json
 import os
+import re
 import shutil
 from pathlib import Path
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "verdict-pilot"
@@ -51,7 +53,18 @@ def main():
         "REVIEWER_EMAIL": os.environ.get("VERDICT_PILOT_REVIEWER", ""),
         "CLI_CLIENT_ID": os.environ.get("VERDICT_PILOT_CLI_CLIENT_ID", ""),
     }
-    config = hosted_config(database_id, access, os.environ.get("VERDICT_PILOT_ENABLED") == "true")
+    enabled = os.environ.get("VERDICT_PILOT_ENABLED") == "true"
+    config = hosted_config(database_id, access, enabled)
+    if enabled:
+        issuer = access["ACCESS_ISSUER"]
+        if not re.fullmatch(r"https://[a-z0-9-]+\.cloudflareaccess\.com", issuer):
+            raise SystemExit("Set the HTTPS Cloudflare Access team issuer")
+        with urlopen(issuer + "/cdn-cgi/access/certs", timeout=10) as response:
+            keys = json.load(response)["keys"]
+        if not keys or any(key.get("alg") != "RS256" for key in keys):
+            raise SystemExit("Access issuer did not publish RS256 signing keys")
+        access["ACCESS_JWKS"] = json.dumps(keys, separators=(",", ":"))
+
     write_bundle(args.output)
     (args.output / "wrangler.json").write_text(json.dumps(config, indent=2) + "\n")
 
