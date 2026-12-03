@@ -1,3 +1,4 @@
+import { permits } from "./access.js";
 import assets from "./assets.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -180,7 +181,7 @@ async function route(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (env.LOCAL_PILOT !== "1" || !env.ACCESS_AUDIENCE || ctx.access?.aud !== env.ACCESS_AUDIENCE)
+    if (!await permits(env, ctx.access, request.method, new URL(request.url).pathname))
       return error("Access required", 403);
     try {
       return await route(request, env);

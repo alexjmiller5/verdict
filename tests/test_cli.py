@@ -13,7 +13,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from verdict.main import cli
+from verdict.config import Settings
+from verdict.main import cli, client
 from verdict.server import make_server
 from verdict.store import Store
 
@@ -322,3 +323,10 @@ def test_table_validation_keeps_valid_tables_and_literal_examples(source):
     from verdict.main import render_markdown
 
     assert render_markdown(source)
+
+
+def test_proxy_headers_from_environment(monkeypatch):
+    monkeypatch.setenv("VERDICT_PROXY_HEADERS", '{"X-Test-Access":"synthetic"}')
+    with client(Settings()) as http:
+        request = http.build_request("GET", "/api/reviews")
+    assert request.headers["X-Test-Access"] == "synthetic"

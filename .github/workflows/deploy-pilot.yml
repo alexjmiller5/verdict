@@ -1,0 +1,41 @@
+name: Deploy isolated Verdict pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdict-pilot
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+      VERDICT_PILOT_D1_ID: ${{ vars.VERDICT_PILOT_D1_ID }}
+      VERDICT_PILOT_ACCESS_AUDIENCE: ${{ vars.VERDICT_PILOT_ACCESS_AUDIENCE }}
+      VERDICT_PILOT_CLI_CLIENT_ID: ${{ vars.VERDICT_PILOT_CLI_CLIENT_ID }}
+      VERDICT_PILOT_ENABLED: ${{ vars.VERDICT_PILOT_ENABLED }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: 1Password/install-cli-action@v4
+      # Named refs are inputs to op-project-bootstrap.
+      - uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          CLOUDFLARE_API_TOKEN: op://Verdict/Verdict CI Cloudflare Token/api-token
+          CLOUDFLARE_ACCOUNT_ID: op://Verdict/Verdict CI Cloudflare Token/account-id
+          VERDICT_PILOT_REVIEWER: op://Verdict/Verdict ENV/VERDICT_PILOT_REVIEWER
+      - run: bun test pilot/access.test.js
+      - name: Package and deploy pilot
+        run: |
+          python3 scripts/package_cloud_pilot.py "$RUNNER_TEMP/verdict-pilot"
+          bunx wrangler@4.148.0 deploy --config "$RUNNER_TEMP/verdict-pilot/wrangler.json"

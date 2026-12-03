@@ -4,7 +4,6 @@ import argparse
 import base64
 import json
 import os
-import shutil
 import socket
 import subprocess
 import tempfile
@@ -14,8 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
-
-ROOT = Path(__file__).resolve().parents[1]
+from package_cloud_pilot import ROOT, write_bundle
 
 
 def start(worker, client, log):
@@ -174,12 +172,7 @@ def main():
             ],
             "r2_buckets": [{"binding": "FILES", "bucket_name": "verdict-local"}],
         }
-        shutil.copy(ROOT / "pilot" / "worker.js", root / "worker.js")
-        assets = {
-            item.name: base64.b64encode(item.read_bytes()).decode()
-            for item in (ROOT / "src" / "verdict" / "static").iterdir()
-        }
-        (root / "assets.js").write_text("export default " + json.dumps(assets) + ";\n")
+        write_bundle(root)
         (root / "wrangler.json").write_text(json.dumps(config))
         command(
             root,

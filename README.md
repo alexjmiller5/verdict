@@ -82,3 +82,20 @@ the local pilot configuration with a matching Access audience.
 For a hosted pilot, use Verdict-owned resources and scoped deploy, browser
 and CLI identities. Prove those identities, denial through alternative
 hostnames, and the live synthetic round trip before proposing a data cutover.
+
+### Hosted synthetic pilot
+
+`scripts/cf-pilot.py` inspects the dedicated Worker, private R2 bucket and D1
+database by default. Its `--apply` option uses an operator credential to
+initialize those resources and the pilot schema. The initial Worker returns
+403 and its production and preview URLs are disabled.
+
+The manual **Deploy isolated Verdict pilot** workflow uses a Verdict-owned
+Cloudflare **Editor** account token scoped to the existing `verdict-pilot`
+Worker. Project bootstrap stores the deploy credential and reviewer identity
+in the Verdict vault. The deployment requires `VERDICT_PILOT_D1_ID` as a
+repository variable. Keep `VERDICT_PILOT_ENABLED` unset until the Worker-level
+Access policy is installed. Activation also needs
+`VERDICT_PILOT_ACCESS_AUDIENCE` and `VERDICT_PILOT_CLI_CLIENT_ID`. Preview URLs
+stay disabled. Use `VERDICT_PROXY_HEADERS` for optional JSON HTTP headers on
+the CLI; supply credentials at runtime from the caller's secure storage.
