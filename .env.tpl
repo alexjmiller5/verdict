@@ -4,3 +4,6 @@
 # Installed consumers use native enrollment or their explicit credential seam.
 
 VERDICT_PILOT_REVIEWER=op://Verdict/Verdict ENV/VERDICT_PILOT_REVIEWER
+VERDICT_PILOT_CLI_TOKEN_ID=op://Verdict/Verdict ENV/VERDICT_PILOT_CLI_TOKEN_ID
+VERDICT_PILOT_CLI_CLIENT_ID=op://Verdict/Verdict ENV/VERDICT_PILOT_CLI_CLIENT_ID
+VERDICT_PILOT_CLI_CLIENT_SECRET=op://Verdict/Verdict ENV/VERDICT_PILOT_CLI_CLIENT_SECRET

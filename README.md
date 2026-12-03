@@ -92,8 +92,9 @@ initialize those resources and the pilot schema. The initial Worker returns
 
 The manual **Deploy isolated Verdict pilot** workflow uses a Verdict-owned
 Cloudflare **Editor** account token scoped to the existing `verdict-pilot`
-Worker. Project bootstrap stores the deploy credential and reviewer identity
-in the Verdict vault. The deployment requires `VERDICT_PILOT_D1_ID` as a
+Worker. Project bootstrap provisions the scoped Editor token and the test
+CLI credential, and stores them with the verified reviewer identity in the
+Verdict vault. The deployment requires `VERDICT_PILOT_D1_ID` as a
 repository variable. Keep `VERDICT_PILOT_ENABLED` unset until the Worker-level
 Access policy is installed. With the reviewer resolved in the environment,
 `scripts/cf-pilot.py --access <service-token-id>` configures that policy for

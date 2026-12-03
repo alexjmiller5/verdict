@@ -100,13 +100,15 @@ def provision(api, account, apply):
     )
 
 
-def access_app(worker_id, reviewer, service_token_id):
+def access_app(worker_id, reviewer, service_token_id, identity_provider):
     return {
         "name": "Verdict Pilot",
         "type": "self_hosted",
         "destinations": [{"type": "worker", "worker_id": worker_id}],
         "session_duration": "24h",
         "app_launcher_visible": False,
+        "allowed_idps": [identity_provider],
+        "auto_redirect_to_identity": True,
         "policies": [
             {"name": "Reviewer", "decision": "allow", "include": [{"email": {"email": reviewer}}]},
             {
@@ -140,7 +142,11 @@ def configure_access(api, account, reviewer, service_token_id):
             for destination in app.get("destinations") or []
         )
     ]
-    desired = access_app(worker_id, reviewer, service_token_id)
+    idps = result(api.get(f"{account}/access/identity_providers"))
+    cloudflare = [entry["id"] for entry in idps if entry["type"] == "cloudflare"]
+    if len(cloudflare) != 1:
+        raise SystemExit("Expected a single existing Cloudflare identity provider")
+    desired = access_app(worker_id, reviewer, service_token_id, cloudflare[0])
     if owned:
         if len(owned) != 1 or owned[0]["name"] != desired["name"]:
             raise SystemExit("The pilot Worker already has another Access app")
