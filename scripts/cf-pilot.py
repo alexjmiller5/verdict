@@ -100,10 +100,66 @@ def provision(api, account, apply):
     )
 
 
+def access_app(worker_id, reviewer, service_token_id):
+    return {
+        "name": "Verdict Pilot",
+        "type": "self_hosted",
+        "destinations": [{"type": "worker", "worker_id": worker_id}],
+        "session_duration": "24h",
+        "app_launcher_visible": False,
+        "policies": [
+            {"name": "Reviewer", "decision": "allow", "include": [{"email": {"email": reviewer}}]},
+            {
+                "name": "CLI",
+                "decision": "non_identity",
+                "include": [{"service_token": {"token_id": service_token_id}}],
+            },
+        ],
+    }
+
+
+def configure_access(api, account, reviewer, service_token_id):
+    if not reviewer:
+        raise SystemExit("Resolve VERDICT_PILOT_REVIEWER before configuring Access")
+    workers = result(api.get(f"{account}/workers/workers"))
+    pilot = [worker for worker in workers if worker["name"] == NAME]
+    if len(pilot) != 1:
+        raise SystemExit("Could not identify one dedicated pilot Worker")
+    worker_id = pilot[0]["id"]
+    token = result(api.get(f"{account}/access/service_tokens/{service_token_id}"))
+    if token["name"] != "Verdict Pilot CLI":
+        raise SystemExit("Select the dedicated Verdict Pilot CLI credential")
+
+    path = f"{account}/access/apps"
+    apps = result(api.get(path))
+    owned = [
+        app
+        for app in apps
+        if any(
+            destination.get("type") == "worker" and destination.get("worker_id") == worker_id
+            for destination in app.get("destinations") or []
+        )
+    ]
+    desired = access_app(worker_id, reviewer, service_token_id)
+    if owned:
+        if len(owned) != 1 or owned[0]["name"] != desired["name"]:
+            raise SystemExit("The pilot Worker already has another Access app")
+        current = result(api.put(f"{path}/{owned[0]['id']}", json=desired))
+    else:
+        current = result(api.post(path, json=desired))
+    print(json.dumps({"access_audience": current["aud"], "cli_client_id": token["client_id"]}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--apply", action="store_true", help="Create missing isolated pilot resources"
+    )
+    mode.add_argument(
+        "--access",
+        metavar="TOKEN_ID",
+        help="Configure the pilot Access app with its dedicated CLI token",
     )
     args = parser.parse_args()
     token = os.environ.get("CLOUDFLARE_API_TOKEN")
@@ -114,7 +170,11 @@ def main():
         headers={"Authorization": f"Bearer {token}"},
         timeout=20,
     ) as api:
-        provision(api, account_path(api), args.apply)
+        account = account_path(api)
+        if args.access:
+            configure_access(api, account, os.environ.get("VERDICT_PILOT_REVIEWER"), args.access)
+        else:
+            provision(api, account, args.apply)
 
 
 if __name__ == "__main__":
