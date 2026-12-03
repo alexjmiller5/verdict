@@ -41,8 +41,9 @@ export async function signedIdentity(env, jwt, loadKeys = accessKeys) {
     const { alg, kid } = parse(header);
     const claims = parse(payload);
     const now = Math.floor(Date.now() / 1000);
+    const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     if (alg !== "RS256" || typeof kid !== "string" || claims.type !== "app" ||
-        claims.iss !== issuer || !Array.isArray(claims.aud) || !claims.aud.includes(env.ACCESS_AUDIENCE) ||
+        claims.iss !== issuer || !env.ACCESS_AUDIENCE || !audience.includes(env.ACCESS_AUDIENCE) ||
         !Number.isFinite(claims.exp) || now >= claims.exp ||
         (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || now < claims.nbf))) return null;
     const jwk = (await loadKeys(issuer)).find(key => key.kid === kid && key.kty === "RSA");

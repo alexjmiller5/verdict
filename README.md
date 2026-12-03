@@ -99,7 +99,8 @@ repository variable. Keep `VERDICT_PILOT_ENABLED` unset until the Worker-level
 Access policy is installed. With the reviewer resolved in the environment,
 `scripts/cf-pilot.py --access <service-token-id>` configures that policy for
 the dedicated CLI credential. Activation also needs
-`VERDICT_PILOT_ACCESS_AUDIENCE` and `VERDICT_PILOT_CLI_CLIENT_ID`. Preview URLs
+`VERDICT_PILOT_ACCESS_AUDIENCE`, `VERDICT_PILOT_ACCESS_ISSUER`, and
+`VERDICT_PILOT_CLI_CLIENT_ID`. Preview URLs
 stay disabled. Use `VERDICT_PROXY_HEADERS` for optional JSON HTTP headers on
 the CLI; supply credentials at runtime from the caller's secure storage.
 

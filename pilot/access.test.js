@@ -53,6 +53,10 @@ test("recognizes the signed Access service-token claims and rejects tampering", 
   expect(await signedIdentity(settings, token, load)).toEqual({
     service_token_status: true, service_token_id: env.CLI_CLIENT_ID,
   });
+  expect(await signedIdentity(settings, await jwt({ ...claims, aud: "pilot" }), load)).toEqual({
+    service_token_status: true, service_token_id: env.CLI_CLIENT_ID,
+  });
+  expect(await signedIdentity(settings, await jwt({ ...claims, aud: "other" }), load)).toBeNull();
   expect(await signedIdentity(settings, await jwt({ ...claims, aud: ["other"] }), load)).toBeNull();
   expect(await signedIdentity(settings, await jwt({ ...claims, exp: 1 }), load)).toBeNull();
   const [header, _, signature] = token.split(".");
