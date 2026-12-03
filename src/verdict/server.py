@@ -14,7 +14,7 @@ Routes
   POST /api/reviews/<id>/reopen       reopen, preserving answers and files
   POST /api/reviews/<id>/waiters      {pid, host} heartbeat from `verdict wait`
   POST /api/reviews/<id>/touch        backdate timestamps (gc rehearsal)
-  POST /api/gc                        {stale_days, purge_days} -> report
+  POST /api/gc                        {stale_days} -> report
 """
 
 import base64
@@ -254,9 +254,7 @@ def make_server(store: Store, host: str, port: int) -> ThreadingHTTPServer:
                 if self.path == "/api/reviews":
                     return self.create(data)
                 if self.path == "/api/gc":
-                    report = store.gc(
-                        int(data.get("stale_days", 7)), int(data.get("purge_days", 30))
-                    )
+                    report = store.gc(int(data.get("stale_days", 7)))
                     log.info("gc", **{k: len(v) for k, v in report.items()})
                     return self.send_json(200, report)
                 if parts[1:3] == ["api", "reviews"] and len(parts) == 5:

@@ -230,17 +230,15 @@ class Store:
 
     # --- garbage collection ----------------------------------------------
 
-    def gc(self, stale_days: int = 7, purge_days: int = 30, waiter_minutes: int = 2) -> dict:
+    def gc(self, stale_days: int = 7, waiter_minutes: int = 2) -> dict:
         current = now()
         report = {"stale_open": [], "purged": [], "dead_waiters": []}
         with self.cond:
             for state in list(self.states.values()):
                 rid = state["id"]
-                if state["status"] == "closed" and state["closed_at"]:
-                    if current - parse(state["closed_at"]) > timedelta(days=purge_days):
-                        report["purged"].append(rid)
-                        continue
-                elif current - parse(state["updated"]) > timedelta(days=stale_days):
+                if state["status"] != "closed" and current - parse(state["updated"]) > timedelta(
+                    days=stale_days
+                ):
                     report["stale_open"].append(rid)
                 for key, waiter in list(state["waiters"].items()):
                     if current - parse(waiter["seen"]) > timedelta(minutes=waiter_minutes):
@@ -249,8 +247,6 @@ class Store:
                         )
                         del state["waiters"][key]
                         self._write(state)
-        for rid in report["purged"]:
-            self.delete(rid)
         return report
 
     # --- internals ---------------------------------------------------------

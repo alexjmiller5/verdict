@@ -17,9 +17,9 @@ verdict publish notes.md   # Markdown works too (or - for stdin); each ## headin
 verdict update <id> notes.md   # replace the page on the same link; answers and notes stay
 verdict wait <id>          # blocks until Done, prints answers as JSON (exit 3 on timeout)
 verdict show <id>          # the current state, any time
-verdict close <id>         # answers consumed; purged later by gc
+verdict close <id>         # answers consumed, review retained
 verdict list               # open and done reviews, stale ones flagged
-verdict gc                 # purge old closed reviews, kill orphan waits, list stale reviews
+verdict gc                 # remove dead waiters, kill orphan waits, list stale reviews
 ```
 
 The page contract is three attributes: `data-item="id"` marks something to
@@ -58,6 +58,7 @@ interface it binds to.
 
 Configuration is `VERDICT_*` environment variables: `VERDICT_URL` (client),
 `VERDICT_BIND`, `VERDICT_PORT`, `VERDICT_STATE_DIR` (server),
-`VERDICT_STALE_DAYS` (7) and `VERDICT_PURGE_DAYS` (30).
+`VERDICT_STALE_DAYS` (7). Closed reviews are retained. The CLI still sends
+`VERDICT_PURGE_DAYS` for compatibility with older servers.
 
 See [AGENTS.md](AGENTS.md) for the architecture, page contract and API.

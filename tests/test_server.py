@@ -175,11 +175,16 @@ def test_close_list_and_gc(server):
     by_id = {r["id"]: r for r in listing}
     assert by_id[old]["status"] == "open" and by_id[done]["status"] == "closed"
 
-    report = httpx.post(f"{base}/api/gc", json={"stale_days": 7, "purge_days": 30}).json()
-    assert old in report["stale_open"]
-    assert done in report["purged"]
-    assert fresh not in report["stale_open"]
-    assert httpx.get(f"{base}/r/{done}/").status_code == 404
+    page = httpx.get(f"{base}/r/{done}/").content
+    state = httpx.get(f"{base}/api/reviews/{done}").json()
+    # Older clients can still submit their former retention setting.
+    result = httpx.post(f"{base}/api/gc", json={"stale_days": 7, "purge_days": 30})
+    result.raise_for_status()
+    report = result.json()
+    assert report["stale_open"] == [old]
+    assert report["purged"] == []
+    assert httpx.get(f"{base}/r/{done}/").content == page
+    assert httpx.get(f"{base}/api/reviews/{done}").json() == state
     assert httpx.get(f"{base}/r/{old}/").status_code == 200
 
 

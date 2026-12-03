@@ -330,13 +330,13 @@ def cli(argv: list[str] | None = None) -> int:
     p.add_argument("--all", action="store_true")
     p.set_defaults(fn=list_reviews)
 
-    p = sub.add_parser("close", help="mark a review consumed; it is purged after the purge window")
+    p = sub.add_parser("close", help="mark a review consumed")
     p.add_argument("id")
     p.set_defaults(fn=close)
 
     p = sub.add_parser(
         "gc",
-        help="purge old closed reviews, forget dead waiters, kill orphan wait processes, list stale reviews",
+        help="forget dead waiters, kill orphan wait processes, and list stale reviews",
     )
     p.set_defaults(fn=gc)
 

@@ -98,8 +98,8 @@ poll or save and reloads. A review it reopened gets the publish hook again
 ## Lifecycle and cleanup (built into the CLI)
 
 `open` (published) -> `done` (reviewer pressed Done; `wait` returns) ->
-`closed` (`verdict close`, the agent consumed the answers) -> purged by
-`verdict gc` after `VERDICT_PURGE_DAYS` (30). A review untouched for
+`closed` (`verdict close`, the agent consumed the answers). Closed reviews
+are retained. A review untouched for
 `VERDICT_STALE_DAYS` (7) is **stale**: `publish` warns about stale reviews
 on stderr, `list` flags them, `gc` lists them. `wait` registers a heartbeat
 (`waiters`) every long-poll slice and times out after 8 h (exit 3) so an
@@ -124,7 +124,7 @@ POST /api/reviews/<id>/close   close the review
 POST /api/reviews/<id>/reopen  reopen, keeping files, answers and number
 POST /api/reviews/<id>/waiters {pid, host} heartbeat
 POST /api/reviews/<id>/touch   backdate timestamps (gc rehearsal)
-POST /api/gc                   {stale_days, purge_days} -> {stale_open, purged, dead_waiters}
+POST /api/gc                   {stale_days} -> {stale_open, purged, dead_waiters}
 ```
 
 No authentication: the server is meant for a private network interface
