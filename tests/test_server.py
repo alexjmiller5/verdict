@@ -493,6 +493,55 @@ def test_done_leaves_untouched_items_unanswered(server, tmp_path):
     }
 
 
+DESELECT_PAGE = rb"""<html><body>
+<p data-item="plain" data-choices="yes|no">Plain choice</p>
+<p data-item="with-text" data-choices="yes|no" data-input="Why?">Choice with text</p>
+<script>
+const original = window.fetch;
+window.fetch = (url, opts) => original(String(url).replace(/wait=\d+/, "wait=0"), opts);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const slot = (item) => document.querySelector('[data-for="' + item + '"]');
+const pick = (item, index) => slot(item).querySelectorAll(".vd-choice")[index];
+(async () => {
+  while (!slot("plain")) await pause(50);
+  const result = {};
+  pick("plain", 0).click();
+  await pause(800);
+  result.selected = pick("plain", 0).classList.contains("vd-picked");
+  pick("plain", 1).click();
+  await pause(800);
+  result.switched = pick("plain", 1).classList.contains("vd-picked");
+  pick("plain", 1).click();
+  result.clearedImmediately = !slot("plain").querySelector(".vd-picked");
+  pick("with-text", 0).click();
+  pick("with-text", 0).click();
+  await pause(800);
+  result.clearedAfterSave = !document.querySelector(".vd-picked");
+  document.querySelector(".vd-submit-action").click();
+  const dialog = document.querySelector(".vd-confirm");
+  result.confirmation = dialog.innerText;
+  dialog.querySelector(".vd-primary").click();
+  await pause(800);
+  document.body.dataset.result = JSON.stringify(result);
+})();
+</script></body></html>"""
+
+
+@pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
+def test_clicking_a_selected_choice_clears_it_and_preserves_text(server, tmp_path):
+    base, store = server
+    review = publish(base, files={"index.html": DESELECT_PAGE})
+    store.update(review["id"], {"answers": {"with-text": {"text": "Keep this note"}}})
+    result = browser_result(review["url"], tmp_path, 6000)
+    assert result["selected"] and result["switched"]
+    assert result["clearedAfterSave"]
+    assert result["clearedImmediately"]
+    assert "1 left unanswered" in result["confirmation"]
+    saved = store.get(review["id"])
+    assert saved["status"] == "done"
+    assert saved["answers"] == {"with-text": {"text": "Keep this note"}}
+
+
 # A page with nothing to answer is read, not answered: one "Got it" button.
 INFO_PAGE = b"""<html><body><section data-section="s"><h2>Report</h2><p>All done.</p></section>
 <script>

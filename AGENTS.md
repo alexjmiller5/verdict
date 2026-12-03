@@ -60,6 +60,7 @@ done) in place of Done.
  "waiters":[{"pid":123,"host":"…","seen":"…"}]}
 ```
 
+Clicking a selected choice clears it and preserves any item text and notes.
 Done sends only what the reviewer touched: an untouched item is absent from
 `answers` (unanswered). `defaulted: true` means the reviewer took the
 recommendation with an page-wide accept button, which is a

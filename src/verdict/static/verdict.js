@@ -374,7 +374,17 @@
           {
             type: "button",
             class: `vd-choice${picked ? " vd-picked" : ""}${choice === def ? " vd-default" : ""}`,
-            onclick: () => setAnswer(key, { choice }),
+            "aria-pressed": String(picked),
+            onclick: () => {
+              const nextChoice = answer(key).choice === choice ? null : choice;
+              setAnswer(key, { choice: nextChoice });
+              for (const button of group.children) {
+                const selected = button.textContent === nextChoice;
+                button.classList.toggle("vd-picked", selected);
+                button.setAttribute("aria-pressed", String(selected));
+              }
+              slot.querySelector(".vd-tag")?.remove();
+            },
           },
           choice
         );

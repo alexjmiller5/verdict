@@ -123,7 +123,14 @@ class Store:
             state = self._state(rid)
             if "answers" in patch:
                 for item, answer in patch["answers"].items():
-                    state["answers"][item] = {**state["answers"].get(item, {}), **answer}
+                    merged = {**state["answers"].get(item, {}), **answer}
+                    if "choice" in answer and answer["choice"] is None:
+                        merged.pop("choice")
+                        merged.pop("defaulted", None)
+                    if merged:
+                        state["answers"][item] = merged
+                    else:
+                        state["answers"].pop(item, None)
             if "comments" in patch:
                 state["comments"] = list(patch["comments"])
             if "general" in patch:
