@@ -182,17 +182,23 @@ async function route(request, env) {
 export default {
   async fetch(request, env, ctx) {
     let access = ctx.access;
+    let probe;
     if (env.LOCAL_PILOT !== "1") {
       const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
       const cookie = request.headers.get("Cookie")?.match(/(?:^|;\s*)CF_Authorization=([^;]+)/)?.[1];
       const stage = [];
       const identity = await signedIdentity(env, assertion || cookie, undefined, step => stage.push(step));
-      console.log("pilot-identity-check", { assertion: !!assertion, cookie: !!cookie,
-        context: !!ctx.access, issuerBound: !!env.ACCESS_ISSUER, stage });
+      probe = { assertion: !!assertion, cookie: !!cookie,
+        context: !!ctx.access, issuerBound: !!env.ACCESS_ISSUER, stage };
       if (identity) access = { aud: env.ACCESS_AUDIENCE, getIdentity: () => identity };
     }
-    if (!await permits(env, access, request.method, new URL(request.url).pathname))
-      return error("Access required", 403);
+    if (!await permits(env, access, request.method, new URL(request.url).pathname)) {
+      const response = error("Access required", 403);
+      if (probe && request.headers.get("X-Verdict-Pilot-Test") === "identity-check") {
+        response.headers.set("X-Verdict-Pilot-Trace", JSON.stringify(probe));
+      }
+      return response;
+    }
     try {
       return await route(request, env);
     } catch (cause) {
