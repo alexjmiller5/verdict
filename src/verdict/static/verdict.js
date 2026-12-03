@@ -496,6 +496,7 @@
 
   const renderPins = () => {
     document.querySelectorAll(".vd-pin").forEach((p) => p.remove());
+    document.querySelectorAll(".vd-annotated").forEach((target) => target.classList.remove("vd-annotated"));
     state.comments.forEach((c, i) => {
       let target = null;
       try { target = c.selector ? document.querySelector(c.selector) : null; } catch { target = null; }

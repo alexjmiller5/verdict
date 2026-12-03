@@ -644,6 +644,50 @@ def test_element_comment_counts_as_answer_only_for_its_question(server, tmp_path
     assert state["comments"][0]["item"] == "q"
 
 
+DELETE_COMMENT_PAGE = b"""<html><body><p id="target">Comment target</p>
+<script>
+const realFetch = window.fetch;
+window.fetch = (url, opts) => realFetch(String(url).replace(/wait=\\d+/, "wait=0"), opts);
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const target = document.querySelector('#target');
+const outlined = () => getComputedStyle(target).outlineStyle === 'solid';
+const pins = () => target.querySelectorAll('.vd-pin').length;
+(async () => {
+ while (pins() !== 2) await pause(50);
+ const before = outlined();
+ target.querySelector('.vd-pin').click();
+ document.querySelector('.vd-danger').click();
+ const afterFirst = {outline: outlined(), pins: pins()};
+ target.querySelector('.vd-pin').click();
+ document.querySelector('.vd-danger').click();
+ const afterLast = {outline: outlined(), pins: pins()};
+ await pause(900);
+ document.body.dataset.result = JSON.stringify({before, afterFirst, afterLast});
+})();
+</script></body></html>"""
+
+
+@pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
+def test_deleting_last_comment_removes_its_target_outline(server, tmp_path):
+    base, _ = server
+    review = publish(base, files={"index.html": DELETE_COMMENT_PAGE})
+    state_url = f"{base}/api/reviews/{review['id']}/state"
+    httpx.put(
+        state_url,
+        json={
+            "comments": [
+                {"selector": "#target", "text": "First comment"},
+                {"selector": "#target", "text": "Second comment"},
+            ]
+        },
+    ).raise_for_status()
+    result = browser_result(review["url"], tmp_path, 5000)
+    assert result["before"]
+    assert result["afterFirst"] == {"outline": True, "pins": 1}
+    assert result["afterLast"] == {"outline": False, "pins": 0}
+    assert httpx.get(f"{base}/api/reviews/{review['id']}").json()["comments"] == []
+
+
 @pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
 @pytest.mark.parametrize(
     "action, expected",
