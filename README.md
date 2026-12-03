@@ -101,3 +101,9 @@ the dedicated CLI credential. Activation also needs
 `VERDICT_PILOT_ACCESS_AUDIENCE` and `VERDICT_PILOT_CLI_CLIENT_ID`. Preview URLs
 stay disabled. Use `VERDICT_PROXY_HEADERS` for optional JSON HTTP headers on
 the CLI; supply credentials at runtime from the caller's secure storage.
+
+Once the isolated pilot is deployed behind Access, run
+`uv run scripts/cloud-pilot-remote.py <pilot-origin>` with the dedicated CLI
+headers loaded. Submit the printed synthetic review through the browser, then
+run the same command with `--verify <review-id>`. The verifier checks anonymous
+and role-based denial, the browser's saved answer, and CLI closure.
