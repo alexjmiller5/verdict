@@ -183,8 +183,13 @@ export default {
   async fetch(request, env, ctx) {
     let access = ctx.access;
     if (env.LOCAL_PILOT !== "1") {
-      const identity = await signedIdentity(env, request.headers.get("Cf-Access-Jwt-Assertion"));
-      access = identity ? { aud: env.ACCESS_AUDIENCE, getIdentity: () => identity } : undefined;
+      const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
+      const cookie = request.headers.get("Cookie")?.match(/(?:^|;\s*)CF_Authorization=([^;]+)/)?.[1];
+      const stage = [];
+      const identity = await signedIdentity(env, assertion || cookie, undefined, step => stage.push(step));
+      console.log("pilot-identity-check", { assertion: !!assertion, cookie: !!cookie,
+        context: !!ctx.access, issuerBound: !!env.ACCESS_ISSUER, stage });
+      if (identity) access = { aud: env.ACCESS_AUDIENCE, getIdentity: () => identity };
     }
     if (!await permits(env, access, request.method, new URL(request.url).pathname))
       return error("Access required", 403);
