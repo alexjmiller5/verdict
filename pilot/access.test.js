@@ -34,3 +34,28 @@ test("allows the reviewer to view and answer and the CLI to publish and receive"
 test("hosted mode refuses missing identity configuration", async () => {
   expect(await permits({ ...env, CLI_CLIENT_ID: "" }, browser, "GET", "/")).toBe(false);
 });
+
+test("recognizes the signed Access service-token claims and rejects tampering", async () => {
+  const { signedIdentity } = await import("./access.js");
+  const algorithm = { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" };
+  const keys = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+  const publicKey = await crypto.subtle.exportKey("jwk", keys.publicKey);
+  const issuer = "https://example.cloudflareaccess.com";
+  const encode = value => Buffer.from(value).toString("base64url");
+  const jwt = async (claims, signatureKey = keys.privateKey) => {
+    const token = encode(JSON.stringify({ alg: "RS256", kid: "test" })) + "." + encode(JSON.stringify(claims));
+    return token + "." + encode(await crypto.subtle.sign(algorithm, signatureKey, new TextEncoder().encode(token)));
+  };
+  const claims = { type: "app", aud: ["pilot"], iss: issuer, exp: Math.floor(Date.now() / 1000) + 60, common_name: env.CLI_CLIENT_ID, sub: "" };
+  const load = async () => [{ ...publicKey, kid: "test" }];
+  const settings = { ...env, ACCESS_ISSUER: issuer };
+  const token = await jwt(claims);
+  expect(await signedIdentity(settings, token, load)).toEqual({
+    service_token_status: true, service_token_id: env.CLI_CLIENT_ID,
+  });
+  expect(await signedIdentity(settings, await jwt({ ...claims, aud: ["other"] }), load)).toBeNull();
+  expect(await signedIdentity(settings, await jwt({ ...claims, exp: 1 }), load)).toBeNull();
+  const [header, _, signature] = token.split(".");
+  const tampered = [header, encode(JSON.stringify({ ...claims, email: env.REVIEWER_EMAIL, sub: "reviewer" })), signature].join(".");
+  expect(await signedIdentity(settings, tampered, load)).toBeNull();
+});

@@ -47,6 +47,7 @@ def main():
         raise SystemExit("Set VERDICT_PILOT_D1_ID to the pilot database UUID")
     access = {
         "ACCESS_AUDIENCE": os.environ.get("VERDICT_PILOT_ACCESS_AUDIENCE", ""),
+        "ACCESS_ISSUER": os.environ.get("VERDICT_PILOT_ACCESS_ISSUER", ""),
         "REVIEWER_EMAIL": os.environ.get("VERDICT_PILOT_REVIEWER", ""),
         "CLI_CLIENT_ID": os.environ.get("VERDICT_PILOT_CLI_CLIENT_ID", ""),
     }

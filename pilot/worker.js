@@ -1,4 +1,4 @@
-import { permits } from "./access.js";
+import { permits, signedIdentity } from "./access.js";
 import assets from "./assets.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -181,7 +181,12 @@ async function route(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (!await permits(env, ctx.access, request.method, new URL(request.url).pathname))
+    let access = ctx.access;
+    if (env.LOCAL_PILOT !== "1") {
+      const identity = await signedIdentity(env, request.headers.get("Cf-Access-Jwt-Assertion"));
+      access = identity ? { aud: env.ACCESS_AUDIENCE, getIdentity: () => identity } : undefined;
+    }
+    if (!await permits(env, access, request.method, new URL(request.url).pathname))
       return error("Access required", 403);
     try {
       return await route(request, env);
