@@ -32,10 +32,27 @@ jobs:
           uv sync --locked
           uv run ruff check .
           uv run ruff format --check .
-          uv run pytest -q
+          export CHROME="$(command -v google-chrome)"
+          probe='data:text/html,<p>Verdict synthetic browser probe</p>'
+          if ! timeout 20 "$CHROME" --headless --no-first-run \
+            --user-data-dir="$RUNNER_TEMP/verdict-chrome-probe" --dump-dom "$probe" \
+            > "$RUNNER_TEMP/chrome-probe.out" 2> "$RUNNER_TEMP/chrome-probe.err"; then
+            cat "$RUNNER_TEMP/chrome-probe.err"
+            # This disposable runner browses only the synthetic loopback fixtures.
+            grep -Ei 'no usable sandbox|failed to move to new namespace|running as root without --no-sandbox' \
+              "$RUNNER_TEMP/chrome-probe.err"
+            printf '#!/bin/sh\nexec "%s" --no-sandbox "$@"\n' "$CHROME" > "$RUNNER_TEMP/verdict-test-chrome"
+            chmod +x "$RUNNER_TEMP/verdict-test-chrome"
+            export CHROME="$RUNNER_TEMP/verdict-test-chrome"
+            timeout 20 "$CHROME" --headless --no-first-run \
+              --user-data-dir="$RUNNER_TEMP/verdict-chrome-retry" --dump-dom "$probe" \
+              > "$RUNNER_TEMP/chrome-probe.out"
+          fi
+          grep -q 'Verdict synthetic browser probe' "$RUNNER_TEMP/chrome-probe.out"
+          uv run pytest -q --maxfail=1
           bun install --global wrangler@4.148.0
           export PATH="$(bun pm bin --global):$PATH"
-          uv run scripts/cloud-pilot-smoke.py --browser "$(command -v google-chrome)"
+          uv run scripts/cloud-pilot-smoke.py --browser "$CHROME"
       - uses: 1Password/install-cli-action@v4
       # Named refs are inputs to op-project-bootstrap.
       - uses: 1password/load-secrets-action@v2
