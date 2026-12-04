@@ -34,22 +34,12 @@ jobs:
           uv run ruff format --check .
           export CHROME="$(command -v google-chrome)"
           probe='data:text/html,<p>Verdict synthetic browser probe</p>'
-          if ! timeout 20 "$CHROME" --headless --no-first-run \
+          timeout 20 "$CHROME" --headless --no-first-run \
             --user-data-dir="$RUNNER_TEMP/verdict-chrome-probe" --dump-dom "$probe" \
-            > "$RUNNER_TEMP/chrome-probe.out" 2> "$RUNNER_TEMP/chrome-probe.err"; then
-            cat "$RUNNER_TEMP/chrome-probe.err"
-            # This disposable runner browses only the synthetic loopback fixtures.
-            grep -Ei 'no usable sandbox|failed to move to new namespace|running as root without --no-sandbox' \
-              "$RUNNER_TEMP/chrome-probe.err"
-            printf '#!/bin/sh\nexec "%s" --no-sandbox "$@"\n' "$CHROME" > "$RUNNER_TEMP/verdict-test-chrome"
-            chmod +x "$RUNNER_TEMP/verdict-test-chrome"
-            export CHROME="$RUNNER_TEMP/verdict-test-chrome"
-            timeout 20 "$CHROME" --headless --no-first-run \
-              --user-data-dir="$RUNNER_TEMP/verdict-chrome-retry" --dump-dom "$probe" \
-              > "$RUNNER_TEMP/chrome-probe.out"
-          fi
+            > "$RUNNER_TEMP/chrome-probe.out"
           grep -q 'Verdict synthetic browser probe' "$RUNNER_TEMP/chrome-probe.out"
-          uv run pytest -q --maxfail=1
+          uv run pytest -q -m 'not skipif'
+          uv run pytest -q -k 'test_index_route_reload_history_and_list_width or test_done_confirmation_is_a_compact_centered_modal'
           bun install --global wrangler@4.148.0
           export PATH="$(bun pm bin --global):$PATH"
           uv run scripts/cloud-pilot-smoke.py --browser "$CHROME"

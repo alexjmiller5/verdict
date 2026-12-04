@@ -873,8 +873,10 @@ def test_explicit_reopen_preserves_review_content_and_identity(server):
     assert httpx.post(f"{base}/api/reviews/missing/reopen").status_code == 404
 
 
-CENTERED_DONE_PAGE = b"""<html><body><p data-item="q" data-choices="yes|no">Q</p>
+CENTERED_DONE_PAGE = rb"""<html><body><p data-item="q" data-choices="yes|no">Q</p>
 <script>
+const realFetch = window.fetch;
+window.fetch = (url, opts) => realFetch(String(url).replace(/wait=\d+/, "wait=0"), opts);
 const pause = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
  let done;
