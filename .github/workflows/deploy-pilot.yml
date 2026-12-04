@@ -14,7 +14,6 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
       VERDICT_PILOT_D1_ID: ${{ vars.VERDICT_PILOT_D1_ID }}
       VERDICT_PILOT_ACCESS_ISSUER: ${{ vars.VERDICT_PILOT_ACCESS_ISSUER }}
       VERDICT_PILOT_ACCESS_AUDIENCE: ${{ vars.VERDICT_PILOT_ACCESS_AUDIENCE }}
@@ -26,16 +25,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: astral-sh/setup-uv@v7
+      - name: Test mini compatibility and the synthetic pilot
+        run: |
+          bun test pilot/access.test.js
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q
+          bun install --global wrangler@4.148.0
+          export PATH="$(bun pm bin --global):$PATH"
+          uv run scripts/cloud-pilot-smoke.py --browser "$(command -v google-chrome)"
       - uses: 1Password/install-cli-action@v4
       # Named refs are inputs to op-project-bootstrap.
       - uses: 1password/load-secrets-action@v2
         with:
           export-env: true
         env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           CLOUDFLARE_API_TOKEN: op://Verdict/Verdict CI Cloudflare Token/api-token
           CLOUDFLARE_ACCOUNT_ID: op://Verdict/Verdict CI Cloudflare Token/account-id
           VERDICT_PILOT_REVIEWER: op://Verdict/Verdict ENV/VERDICT_PILOT_REVIEWER
-      - run: bun test pilot/access.test.js
       - name: Package and deploy pilot
         run: |
           python3 scripts/package_cloud_pilot.py "$RUNNER_TEMP/verdict-pilot"

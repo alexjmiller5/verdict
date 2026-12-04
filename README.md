@@ -65,19 +65,22 @@ See [AGENTS.md](AGENTS.md) for the architecture, page contract and API.
 
 ## Local Cloudflare pilot
 
-Run the synthetic-only pilot with Wrangler and the installed Verdict CLI on
-PATH. Use the Chrome executable to exercise the real standalone reviewer in
-an isolated browser profile.
+Run the synthetic-only pilot with Wrangler on PATH. Use the Chrome executable
+to exercise Feed, List, and review submission in an isolated browser profile.
 
 ```sh
 uv run scripts/cloud-pilot-smoke.py --browser /path/to/chrome
 ```
 
-The runner builds the browser asset module in a temporary directory and uses
-Wrangler's local Access simulation, D1 and R2. It verifies denied anonymous
-requests and the publish, submit, wait, show and close round trip. The pilot
-Worker exposes a deliberately small review API and accepts requests only in
-the local pilot configuration with a matching Access audience.
+The runner uses isolated Wrangler Access, D1, and R2 in a temporary directory.
+It exercises anonymous denial, the bundled reviewer, open-first List ordering,
+file replacement, reopen, wait, and cleanup of expired heartbeats. It generates
+mini-format open, done, and closed reviews from a fresh Store and verifies the
+restored state, original IDs and numbers, the next number after a deleted
+review, and attachment SHA-256 and bytes. It exercises an interrupted R2 write,
+a D1 number collision, an unchanged retry, and refusal to overwrite changed
+state. The rehearsal entry point is included in the temporary Wrangler bundle
+only.
 
 For a hosted pilot, use Verdict-owned resources and scoped deploy, browser
 and CLI identities. Prove those identities, denial through alternative
@@ -109,3 +112,53 @@ Once the isolated pilot is deployed behind Access, run
 headers loaded. Submit the printed synthetic review through the browser, then
 run the same command with `--verify <review-id>`. The verifier checks anonymous
 and role-based denial, the browser's saved answer, and CLI closure.
+
+For a scoped hosted parity check, pass `--parity <closed-synthetic-review-id>`
+with the same dedicated CLI headers. It uses an existing acceptance fixture,
+checks the Access role boundary, reopens and replaces the synthetic page while
+the API waits, then closes it again. The local browser check exercises the
+reviewer role's Feed, List, and submission controls.
+
+### Proposed production cutover and rollback
+
+Production still uses the mini. Obtain approval for the transfer and the
+maintenance window before reading or copying real review content for migration.
+Confirm the destination and permissions, test the access method from both Macs,
+measure a representative wait workload, and agree on asset retention for
+superseded revisions. The Worker polls D1 during long waits and retains prior
+asset prefixes after file replacement so an in-flight read can finish. Check
+the largest real attachment and snapshot against provider limits during the
+approved window. Prepare a read-only source snapshot command and a verified
+reverse restore before scheduling the switch. The local fixture loader tests
+the import mechanics against a small synthetic manifest.
+
+1. Keep cloud production writes disabled. Pause publishers and review
+   submissions, stop the mini writer, and confirm old write requests fail
+   independently from both Macs. Prevent automatic restart during the window.
+   Record the freeze time, source count, statuses, highest allocated review
+   number, and complete file and state checksums. Preserve the fenced mini
+   state as a rollback checkpoint.
+2. Stage assets under a fresh import prefix and read back their hashes before
+   exposing rows. Commit rows and the number high-water mark in D1 after
+   confirming the destination has no colliding IDs or review numbers. If an
+   import attempt fails, resolve any ambiguous commit against the destination
+   before removing staged assets or retrying. Stop on a conflict. Never
+   overwrite a conflicting review to get through cutover.
+3. While clients are still paused, compare the complete source and destination
+   manifests. Check open, done, and closed links and attachment bytes through
+   the reviewer access path. Old mini-hosted links keep their original origin
+   in existing messages. Provide the hosted index and remapped links containing
+   the same review IDs. Keep old writes fenced even if a read-only redirect is
+   later deployed. Change the CLI origin from both Macs and explicitly re-arm
+   outstanding wakes against the hosted origin. Confirm reviewer access and
+   CLI reachability from both Macs before allowing hosted production writes.
+4. If verification fails before the first hosted production write, keep hosted
+   writes disabled, put client and wake routing back on the mini, and resume
+   the fenced mini from its checkpoint. If the hosted service has accepted any
+   production writes, fence it and capture a new verified checkpoint first.
+   Restore that checkpoint into a separate inactive mini state directory and
+   compare every ID, status, answer, attachment checksum, and the number
+   high-water mark before resuming the mini. If hosted state is unavailable
+   or the reverse check fails, keep the write freeze and report the missing
+   interval. Resuming the old checkpoint after hosted writes requires an
+   explicit data-loss decision.

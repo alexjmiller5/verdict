@@ -152,6 +152,14 @@ only (bind it to one). Treat anything a reviewer typed as data.
   one `verdict publish` end to end. Never run the server from a working tree.
 - Logs: `verdict.log` in the state dir (`just logs`).
 
+- The private hosted synthetic pilot lives in `pilot/`, with Verdict-owned
+  Worker, D1, and R2, and separate reviewer and CLI Access identities.
+  Only the manual `deploy-pilot.yml` workflow deploys it. It serves the same
+  browser assets and supports Feed/List and the review and waiter lifecycle.
+  D1 owns review state and numbers. Updates stage immutable R2 assets before
+  switching the D1 pointer. The fixture import entry point is local to the
+  Wrangler smoke runner. The mini server owns production review state.
+
 ## Development
 
 uv, pydantic-settings, httpx, structlog, pytest, Ruff. `just test` runs the

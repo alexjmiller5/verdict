@@ -1,17 +1,25 @@
+const reviewId = "[A-Za-z0-9]{8}|[0-9a-f]{16}";
+export const pagePath = new RegExp(`^/r/(${reviewId})(?:/(.*))?$`);
+export const apiPath = new RegExp(`^/api/reviews/(${reviewId})(?:/(state|files|waiters|close|reopen))?$`);
+
 export async function permits(env, access, method, path) {
   if (!env.ACCESS_AUDIENCE || access?.aud !== env.ACCESS_AUDIENCE) return false;
   if (env.LOCAL_PILOT === "1") return true;
   if (!env.REVIEWER_EMAIL || !env.CLI_CLIENT_ID) return false;
 
   const identity = await access.getIdentity();
+  const review = path.match(apiPath);
+  const action = review?.[2];
+  const lifecycle = method === "POST" && ["close", "reopen"].includes(action);
   if (identity?.service_token_status === true) {
     if (identity.service_token_id !== env.CLI_CLIENT_ID) return false;
-    return ["/api/reviews", "/api/gc"].includes(path)
-      || /^\/api\/reviews\/[0-9a-f]{16}(?:\/(waiters|close))?$/.test(path);
+    return path === "/api/reviews" && ["GET", "POST"].includes(method)
+      || path === "/api/gc" && method === "POST"
+      || review !== null && (lifecycle || method === "GET" && !action
+        || method === "PUT" && action === "files" || method === "POST" && action === "waiters");
   }
   if (identity?.email !== env.REVIEWER_EMAIL) return false;
-  return method === "GET"
-    || method === "PUT" && /^\/api\/reviews\/[0-9a-f]{16}\/state$/.test(path);
+  return method === "GET" || lifecycle || method === "PUT" && action === "state";
 }
 
 const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };

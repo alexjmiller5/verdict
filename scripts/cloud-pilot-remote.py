@@ -1,11 +1,14 @@
 """Publish and verify one synthetic review on the protected hosted pilot."""
 
 import argparse
+import base64
 import json
 import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 import httpx
@@ -31,6 +34,8 @@ def pilot_origin(raw):
 def assert_private(client):
     for method, path in (
         ("GET", "/"),
+        ("GET", "/feed"),
+        ("GET", "/list"),
         ("GET", "/api/reviews"),
         ("GET", "/_verdict/verdict.js"),
         ("POST", "/api/reviews"),
@@ -63,10 +68,77 @@ def verdict(args, env, text=None):
     return run.stdout.strip()
 
 
+def verify_parity(origin, headers, rid, env):
+    endpoint = f"/api/reviews/{rid}"
+    with httpx.Client(base_url=origin, headers=headers, timeout=8, trust_env=False) as machine:
+        before = machine.get(endpoint).raise_for_status().json()
+        if (
+            before["title"] != TITLE
+            or before["status"] != "closed"
+            or before["answers"].get(ITEM, {}).get("choice") != CHOICE
+        ):
+            raise SystemExit("Provide the previously closed hosted synthetic acceptance review")
+        for path in ("/feed", "/list", f"/r/{rid}/"):
+            if machine.get(path).status_code != 403:
+                raise SystemExit(f"The CLI identity was allowed to open browser path {path}")
+        try:
+            opened = machine.post(endpoint + "/reopen").raise_for_status().json()
+            assert opened["status"] == "open" and opened["closed_at"] is None
+            assert opened["revision"] == before["revision"]
+            heartbeat = {"pid": os.getpid(), "host": "synthetic-pilot-parity"}
+            for _ in range(2):
+                assert machine.post(
+                    endpoint + "/waiters", json=heartbeat
+                ).raise_for_status().json() == {"ok": True}
+            waiting = machine.get(endpoint).raise_for_status().json()
+            assert waiting["version"] == opened["version"]
+            assert (
+                sum(
+                    w["pid"] == heartbeat["pid"] and w["host"] == heartbeat["host"]
+                    for w in waiting["waiters"]
+                )
+                == 1
+            )
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(
+                    machine.get, endpoint, params={"wait": 5, "version": waiting["version"]}
+                )
+                time.sleep(1.5)
+                assert not future.done(), "An unchanged hosted review returned early"
+                page = (
+                    f"<!doctype html><title>{TITLE}</title><h1>{TITLE}</h1>"
+                    f'<div data-item="{ITEM}" data-choices="{CHOICE}|Synthetic check failed">'
+                    "Synthetic browser result</div>"
+                ).encode()
+                result = (
+                    machine.put(
+                        endpoint + "/files",
+                        json={"files": {"index.html": base64.b64encode(page).decode()}},
+                    )
+                    .raise_for_status()
+                    .json()
+                )
+                assert result == {"id": rid, "url": f"{origin}/r/{rid}/", "reopened": False}
+                after = future.result().raise_for_status().json()
+            assert after["revision"] == before["revision"] + 1
+            for field in ("id", "number", "title", "answers", "comments", "general", "created"):
+                assert after[field] == before[field], field
+        finally:
+            verdict(["close", rid], env)
+        closed = json.loads(verdict(["wait", rid, "--timeout", "8"], env))
+        assert closed["status"] == "closed" and closed["answers"] == before["answers"]
+        # Waiting on closed state registers a heartbeat on the mini as well.
+        verdict(["close", rid], env)
+        assert machine.get(endpoint).raise_for_status().json()["waiters"] == []
+    print("Hosted Access, reopen, update, long wait, heartbeat, and close verified.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin")
-    parser.add_argument("--verify", metavar="REVIEW_ID")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", metavar="REVIEW_ID")
+    mode.add_argument("--parity", metavar="CLOSED_SYNTHETIC_REVIEW_ID")
     args = parser.parse_args()
     origin = pilot_origin(args.origin)
     with httpx.Client(
@@ -78,6 +150,11 @@ def main():
     if not raw_headers:
         raise SystemExit("Load the dedicated pilot CLI proxy headers")
     env = os.environ | {"VERDICT_URL": origin, "VERDICT_PUBLISH_HOOK": ""}
+    if args.parity:
+        if not re.fullmatch(r"[0-9a-f]{16}", args.parity):
+            parser.error("Provide the hosted synthetic review ID")
+        verify_parity(origin, json.loads(raw_headers), args.parity, env)
+        return
     if not args.verify:
         print(
             verdict(

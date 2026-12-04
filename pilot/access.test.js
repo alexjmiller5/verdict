@@ -35,6 +35,21 @@ test("hosted mode refuses missing identity configuration", async () => {
   expect(await permits({ ...env, CLI_CLIENT_ID: "" }, browser, "GET", "/")).toBe(false);
 });
 
+test("keeps review lifecycle and legacy review IDs usable by the appropriate role", async () => {
+  for (const review of [id, "Ab012Cd3"]) {
+    const base = "/api/reviews/" + review;
+    for (const action of ["close", "reopen"]) {
+      expect(await permits(env, browser, "POST", base + "/" + action)).toBe(true);
+      expect(await permits(env, caller, "POST", base + "/" + action)).toBe(true);
+    }
+    expect(await permits(env, caller, "PUT", base + "/files")).toBe(true);
+    expect(await permits(env, browser, "PUT", base + "/files")).toBe(false);
+    expect(await permits(env, browser, "POST", base + "/waiters")).toBe(false);
+    expect(await permits(env, caller, "PUT", base + "/state")).toBe(false);
+    expect(await permits(env, caller, "GET", "/r/" + review + "/")).toBe(false);
+  }
+});
+
 test("recognizes the signed Access service-token claims and rejects tampering", async () => {
   const { signedIdentity } = await import("./access.js");
   const algorithm = { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" };

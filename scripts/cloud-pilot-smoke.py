@@ -4,16 +4,21 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 from package_cloud_pilot import ROOT, write_bundle
+
+from verdict.store import Store
 
 
 def start(worker, client, log):
@@ -54,9 +59,9 @@ const pause = () => new Promise(resolve => setTimeout(resolve, 50));
 """
 
 
-def browser_submit(root, env, browser, url):
+def browser_result(root, env, browser, url):
     initial = "data:text/html," + quote(f"<script>location.href={json.dumps(url)}</script>")
-    rendered = command(
+    return command(
         root,
         env,
         [
@@ -69,7 +74,139 @@ def browser_submit(root, env, browser, url):
             initial,
         ],
     )
-    assert 'data-pilot-result="done"' in rendered, rendered[-1000:]
+
+
+BROWSER_INDEX = r"""
+<!doctype html><html><head><title>Synthetic Feed and List check</title></head><body>
+<iframe src="/list" style="width:1200px;height:650px"></iframe>
+<script>
+const originalFetch = window.fetch;
+window.fetch = (url, options) => originalFetch(String(url).replace(/wait=\d+/, "wait=0"), options);
+const pause = () => new Promise(resolve => setTimeout(resolve, 30));
+async function until(test) { while (!test()) await pause(); }
+(async () => {
+  const frame = document.querySelector("iframe");
+  await until(() => frame.contentDocument?.querySelector(".vd-width-toggle"));
+  const doc = frame.contentDocument;
+  const list = doc.querySelector("#vd-list"), feed = doc.querySelector("#vd-feed");
+  const row = list.querySelector('[data-review="REVIEW"]');
+  if (list.hidden || !feed.hidden || row.dataset.status !== "open") throw Error("List");
+  doc.querySelector("[data-view=feed]").click();
+  const post = feed.querySelector('[data-review="REVIEW"]');
+  if (feed.hidden || frame.contentWindow.location.pathname !== "/feed" || !post) throw Error("Feed");
+  post.querySelector(".vd-post-toggle").click();
+  await until(() => post.querySelector("iframe").verdictControls);
+  doc.querySelector("[data-view=list]").click();
+  row.querySelector("button").click();
+  doc.querySelector(".vd-confirm .vd-primary").click();
+  await until(() => row.dataset.status === "closed");
+  row.querySelector("button").click();
+  doc.querySelector(".vd-confirm .vd-primary").click();
+  await until(() => row.dataset.status === "open");
+  doc.querySelector("[data-view=feed]").click();
+  if (!feed.querySelector('[data-review="REVIEW"]')) throw Error("Reopen");
+  document.body.dataset.pilotResult = "index";
+})().catch(error => { document.body.dataset.pilotResult = String(error); });
+</script>
+</body></html>
+"""
+
+
+def source_fixture(root):
+    store = Store(root / "synthetic-source")
+    seed = store.create("Deleted prior synthetic", None, {"index.html": b"Synthetic"})
+    store.delete(seed)
+    reviews = []
+    for status in ("open", "done", "closed"):
+        files = {
+            "index.html": f"<!doctype html><title>Synthetic {status}</title>".encode(),
+            "assets/bytes.bin": b"\x00\x80\xfe\xff" + status.encode(),
+        }
+        rid = store.create(f"Synthetic {status}", None, files)
+        store.update(rid, {"answers": {"q": {"text": status}}, "general": "Synthetic note"})
+        if status != "open":
+            store.update(rid, {"status": "done"})
+        if status == "closed":
+            store.close(rid)
+        else:
+            store.waiter(rid, 120 + len(reviews), "synthetic")
+            store.touch_waiter(rid, 120 + len(reviews), datetime(2000, 1, 1, tzinfo=UTC))
+            store.touch(rid, updated=datetime(2000, 1, 1, tzinfo=UTC))
+        reviews.append(rid)
+    discarded = store.create("Deleted synthetic", None, {"index.html": b"Synthetic"})
+    store.delete(discarded)
+    snapshot = []
+    for rid in reviews:
+        state = store.get(rid)
+        folder = store.reviews_dir / rid / "files"
+        snapshot.append(
+            {
+                "state": state,
+                "files": {
+                    path.relative_to(folder).as_posix(): {
+                        "base64": base64.b64encode(path.read_bytes()).decode(),
+                        "sha256": sha256(path.read_bytes()).hexdigest(),
+                    }
+                    for path in sorted(folder.rglob("*"))
+                    if path.is_file()
+                },
+            }
+        )
+    return {"lastNumber": store.last_number, "reviews": snapshot}
+
+
+def exercise_migration(root, client):
+    snapshot = source_fixture(root)
+    existing = (
+        client.post(
+            "/api/reviews",
+            json={"title": "Existing pilot fixture", "files": {"index.html": "SGk="}},
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert existing["number"] == 1
+    corrupt = json.loads(json.dumps(snapshot))
+    corrupt["reviews"][0]["files"]["assets/bytes.bin"]["sha256"] = "0" * 64
+    assert client.post("/__rehearse", json=corrupt).status_code == 400
+    # Start with an interrupted R2 stage and then a D1 number collision on the second row.
+    assert client.post("/__rehearse?fail=asset", json=snapshot).status_code == 503
+    conflict = json.loads(json.dumps(snapshot))
+    conflict["reviews"][1]["state"]["number"] = existing["number"]
+    assert client.post("/__rehearse", json=conflict).status_code == 409
+    assert client.get("/__rehearse").json() == {"staged": 0}
+    assert client.get(f"/api/reviews/{existing['id']}").json()["title"] == "Existing pilot fixture"
+    for entry in snapshot["reviews"]:
+        rid = entry["state"]["id"]
+        assert client.get(f"/api/reviews/{rid}").status_code == 404
+    publish = client.post("/__rehearse", json=snapshot)
+    assert publish.status_code == 201, publish.text
+    assert client.post("/__rehearse", json=snapshot).status_code == 200
+    for entry in snapshot["reviews"]:
+        expected = entry["state"]
+        rid = expected["id"]
+        assert client.get(f"/api/reviews/{rid}").raise_for_status().json() == expected
+        name = "assets/bytes.bin"
+        assert client.get(f"/r/{rid}/{name}").raise_for_status().content == base64.b64decode(
+            entry["files"][name]["base64"]
+        )
+    listed = client.get("/feed").raise_for_status().text
+    positions = [
+        listed.index(f'data-review="{entry["state"]["id"]}"') for entry in snapshot["reviews"]
+    ]
+    assert positions == sorted(positions)
+    new = (
+        client.post("/api/reviews", json={"files": {"index.html": "SGk="}})
+        .raise_for_status()
+        .json()
+    )
+    assert new["number"] == snapshot["lastNumber"] + 1
+
+    report = client.post("/api/gc", json={"stale_days": 7}).raise_for_status().json()
+    assert set(report["stale_open"]) == {entry["state"]["id"] for entry in snapshot["reviews"][:2]}
+    assert report["purged"] == []
+    assert {waiter["pid"] for waiter in report["dead_waiters"]} == {120, 121}
+    assert client.post("/__rehearse", json=snapshot).status_code == 409
 
 
 def exercise(root, env, client, browser):
@@ -84,7 +221,29 @@ def exercise(root, env, client, browser):
     page = client.get(link).raise_for_status().text
     assert "Synthetic only." in page and "/_verdict/verdict.js" in page
     assert "verdict client" in client.get("/_verdict/verdict.js").raise_for_status().text.lower()
-    assert "/r/" in client.get("/").raise_for_status().text
+    for path in ("/", "/feed", "/list"):
+        index = client.get(path).raise_for_status().text
+        assert f'data-review="{rid}"' in index
+        assert 'id="vd-list"' in index and 'id="vd-feed"' in index
+        assert 'data-view="feed"' in index and "/_verdict/verdict.js" in index
+    if browser:
+        driver = (
+            client.post(
+                "/api/reviews",
+                json={
+                    "files": {
+                        "index.html": base64.b64encode(
+                            BROWSER_INDEX.replace("REVIEW", rid).encode()
+                        ).decode()
+                    }
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        client.post(f"/api/reviews/{driver['id']}/close").raise_for_status()
+        rendered = browser_result(root, env, browser, driver["url"])
+        assert 'data-pilot-result="index"' in rendered, rendered[-1000:]
 
     fixture = (
         client.post(
@@ -101,7 +260,7 @@ def exercise(root, env, client, browser):
         .json()
     )
     assert client.get(f"/r/{fixture['id']}/img/test.txt").raise_for_status().text == "attachment"
-    assert fixture["number"] == 2
+    assert fixture["number"] > 1
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         writes = (
@@ -111,6 +270,16 @@ def exercise(root, env, client, browser):
         for response in list(writes):
             response.result().raise_for_status()
 
+    before = client.get(endpoint).raise_for_status().json()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(client.get, endpoint, params={"wait": 3, "version": before["version"]})
+        time.sleep(1.25)
+        assert not result.done(), "an unchanged review returned before the requested wait"
+        changed = (
+            client.put(endpoint + "/state", json={"general": "Wake"}).raise_for_status().json()
+        )
+        assert result.result().raise_for_status().json() == changed
+
     with subprocess.Popen(
         ["verdict", "wait", rid, "--timeout", "8"],
         cwd=root,
@@ -119,8 +288,17 @@ def exercise(root, env, client, browser):
         text=True,
     ) as waiter:
         try:
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                waiting = client.get(endpoint).raise_for_status().json()
+                if any(entry["pid"] == waiter.pid for entry in waiting["waiters"]):
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("The CLI did not register a heartbeat")
             if browser:
-                browser_submit(root, env, browser, link)
+                rendered = browser_result(root, env, browser, link)
+                assert 'data-pilot-result="done"' in rendered, rendered[-1000:]
             else:
                 client.put(
                     endpoint + "/state", json={"status": "done", "general": "Saved"}
@@ -134,7 +312,38 @@ def exercise(root, env, client, browser):
     assert state["status"] == "done" and state["general"] == "Saved"
     assert state["answers"] == {"one": {"text": "one"}, "two": {"text": "two"}}
     command(root, env, ["verdict", "close", rid])
-    assert json.loads(command(root, env, ["verdict", "show", rid]))["status"] == "closed"
+    closed = json.loads(command(root, env, ["verdict", "show", rid]))
+    assert closed["status"] == "closed" and closed["waiters"] == []
+    assert f'data-review="{rid}" data-status="closed"' in client.get("/list").text
+    reopened = client.post(endpoint + "/reopen").raise_for_status().json()
+    assert reopened == closed | {
+        "status": "open",
+        "done_at": None,
+        "closed_at": None,
+        "updated": reopened["updated"],
+        "version": closed["version"] + 1,
+    }
+    # A bad replacement leaves the existing revision, assets, and answers visible.
+    assert client.put(endpoint + "/files", json={"files": {"index.html": "!!"}}).status_code == 400
+    assert client.get(endpoint).json() == reopened
+    client.post(endpoint + "/close").raise_for_status()
+    changed = (
+        client.put(
+            endpoint + "/files",
+            json={
+                "title": "Revised <b>pilot</b>",
+                "files": {"index.html": "PG1haW4+TmV3PC9tYWluPg=="},
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert changed == {"id": rid, "url": link, "reopened": True}
+    updated = client.get(endpoint).json()
+    assert updated["revision"] == reopened["revision"] + 1
+    assert updated["number"] == reopened["number"] and updated["answers"] == reopened["answers"]
+    assert "/_verdict/verdict.js" in client.get(link).text
+    assert "&lt;b&gt;pilot&lt;/b&gt;" in client.get("/list").text
     assert client.post("/api/gc", json={"purge_days": 0}).raise_for_status().json()["purged"] == []
     assert client.get(link).status_code == 200
 
@@ -158,7 +367,7 @@ def main():
         }
         config = {
             "name": "verdict-local-pilot",
-            "main": "worker.js",
+            "main": "rehearsal.js",
             "compatibility_date": "2026-10-13",
             "workers_dev": False,
             "preview_urls": False,
@@ -173,6 +382,7 @@ def main():
             "r2_buckets": [{"binding": "FILES", "bucket_name": "verdict-local"}],
         }
         write_bundle(root)
+        shutil.copy(ROOT / "pilot" / "rehearsal.js", root / "rehearsal.js")
         (root / "wrangler.json").write_text(json.dumps(config))
         command(
             root,
@@ -207,19 +417,19 @@ def main():
                 try:
                     start(worker, client, log)
                     if authorized:
+                        exercise_migration(root, client)
                         exercise(root, env, client, options.browser)
                     else:
                         assert client.get("/api/reviews").status_code == 403
                         assert client.get("/_verdict/verdict.js").status_code == 403
                         assert client.post("/api/reviews", json={}).status_code == 403
+                        assert client.post("/__rehearse", json={}).status_code == 403
                 finally:
                     worker.terminate()
                     worker.wait(timeout=5)
-    print(
-        "Local Access denial, installed CLI publish/wait/show/close, D1 state, and R2 pages/assets passed."
-    )
+    print("Local Access, Feed/List, CLI lifecycle, and synthetic D1/R2 migration passed.")
     if options.browser:
-        print("The bundled reviewer submitted the synthetic response in isolated headless Chrome.")
+        print("Feed/List and review submission passed in isolated headless Chrome.")
 
 
 if __name__ == "__main__":
