@@ -46,6 +46,7 @@ const fetchOriginal = window.fetch;
 window.fetch = (url, options) => fetchOriginal(String(url).replace(/wait=\d+/, "wait=0"), options);
 const pause = () => new Promise(resolve => setTimeout(resolve, 50));
 (async () => {
+  if (!new URLSearchParams(location.search).has("submit-fixture")) return;
   while (!document.querySelector(".vd-submit-action")) await pause();
   const notes = document.querySelector(".vd-general");
   notes.value = "Saved";
@@ -269,6 +270,7 @@ def exercise(root, env, client, browser):
             response.result().raise_for_status()
 
     before = client.get(endpoint).raise_for_status().json()
+    assert before["status"] == "open", "The submit fixture ran inside Feed"
     with ThreadPoolExecutor(max_workers=1) as pool:
         result = pool.submit(client.get, endpoint, params={"wait": 3, "version": before["version"]})
         time.sleep(1.25)
@@ -295,7 +297,7 @@ def exercise(root, env, client, browser):
             else:
                 raise AssertionError("The CLI did not register a heartbeat")
             if browser:
-                rendered = browser_result(root, env, browser, link)
+                rendered = browser_result(root, env, browser, link + "?submit-fixture=1")
                 assert 'class="vd-sent-help"' in rendered, rendered[-1000:]
             else:
                 client.put(
@@ -307,7 +309,7 @@ def exercise(root, env, client, browser):
             if waiter.poll() is None:
                 waiter.kill()
         state = json.loads(stdout)
-    assert state["status"] == "done" and state["general"] == "Saved"
+    assert (state["status"], state["general"]) == ("done", "Saved")
     assert state["answers"] == {"one": {"text": "one"}, "two": {"text": "two"}}
     command(root, env, ["verdict", "close", rid])
     closed = json.loads(command(root, env, ["verdict", "show", rid]))
