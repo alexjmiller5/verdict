@@ -52,8 +52,6 @@ const pause = () => new Promise(resolve => setTimeout(resolve, 50));
   notes.dispatchEvent(new Event("input"));
   document.querySelector(".vd-submit-action").click();
   document.querySelector(".vd-confirm button.vd-primary")?.click();
-  while (!document.body.classList.contains("vd-done")) await pause();
-  document.body.dataset.pilotResult = "done";
 })();
 </script>
 """
@@ -298,7 +296,7 @@ def exercise(root, env, client, browser):
                 raise AssertionError("The CLI did not register a heartbeat")
             if browser:
                 rendered = browser_result(root, env, browser, link)
-                assert 'data-pilot-result="done"' in rendered, rendered[-1000:]
+                assert 'class="vd-sent-help"' in rendered, rendered[-1000:]
             else:
                 client.put(
                     endpoint + "/state", json={"status": "done", "general": "Saved"}
