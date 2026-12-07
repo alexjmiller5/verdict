@@ -219,7 +219,7 @@ def show(args, settings: Settings) -> int:
 
 def list_reviews(args, settings: Settings) -> int:
     with client(settings) as http:
-        reviews = http.get("/api/reviews").json()["reviews"]
+        reviews = http.get("/api/reviews").raise_for_status().json()["reviews"]
     stale = {r["id"] for r in stale_reviews(reviews, settings.stale_days)}
     for r in reviews:
         if args.all or r["status"] != "closed":

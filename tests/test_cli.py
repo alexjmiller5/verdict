@@ -291,6 +291,26 @@ def test_a_refused_publish_says_why_instead_of_blaming_the_network(base, review_
     assert code == 1 and "bad file name: my shot.png" in err
 
 
+@pytest.mark.parametrize(
+    ("status", "error"), [(403, "Access required"), (503, "production is staging")]
+)
+def test_list_reports_a_non_success_response(monkeypatch, capsys, status, error):
+    def respond(request):
+        assert request.method == "GET" and request.url.path == "/api/reviews"
+        return httpx.Response(status, json={"error": error})
+
+    monkeypatch.setenv("VERDICT_URL", "https://verdict.example.test")
+    original_client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: original_client(**kwargs, transport=httpx.MockTransport(respond)),
+    )
+    code, out, err = run(capsys, "list")
+    assert code == 1 and not out
+    assert "the server refused it" in err and error in err
+
+
 def test_the_callers_publish_hook_never_runs_in_tests(base, review_dir, capsys, tmp_path):
     # conftest strips VERDICT_PUBLISH_HOOK; a hook left in the environment would run here
     assert "VERDICT_PUBLISH_HOOK" not in os.environ
