@@ -25,7 +25,7 @@ WAIT_SLICE = 30.0  # one long-poll request; also the waiter heartbeat interval
 def client(settings: Settings) -> httpx.Client:
     return httpx.Client(
         base_url=settings.url.rstrip("/"),
-        headers=settings.proxy_headers,
+        headers=settings.request_headers(),
         timeout=WAIT_SLICE + 10,
     )
 

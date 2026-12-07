@@ -139,15 +139,15 @@ operator routes. Treat anything a reviewer typed as data.
   (adds the venv's python to the macOS application firewall allow list at
   activation; an enabled firewall otherwise drops every inbound connection
   without a log line), and a home-manager module `programs.verdict` for the
-  CLI (`enable`, `package`, `url`, `publishHook`). The client module links only the
-  `verdict` command (the venv's python3 must not shadow the user's) and
-  exports `url` as `VERDICT_URL` (and `publishHook` as `VERDICT_PUBLISH_HOOK`:
-  a command `publish` runs with `VERDICT_REVIEW_ID`/`VERDICT_REVIEW_URL`, e.g.
-  one that wakes the agent on Done) in session variables and `.zshenv`: shells
-  that inherit an older environment skip session variables, and review links
-  are built from the Host the client used, so `url` is the name the
-  reviewer's browser reaches. A consumer's machine config is `enable = true`
-  plus those facts; nothing personal lives in this repo.
+  CLI (`enable`, `package`, `url`, `proxyHeadersCommand`, `publishHook`). The
+  module links only the `verdict` command so its venv cannot shadow Python.
+  It exports `VERDICT_URL`, the optional JSON argv as
+  `VERDICT_PROXY_HEADERS_COMMAND`, and the optional `VERDICT_PUBLISH_HOOK`
+  in session variables and `.zshenv`. The shared HTTP client resolves the
+  header command once per invocation, with direct `VERDICT_PROXY_HEADERS`
+  taking precedence. The publish hook receives `VERDICT_REVIEW_ID` and
+  `VERDICT_REVIEW_URL`. Links use the client origin, so set it to the name
+  the reviewer's browser reaches.
 - Deploy = push, `nix flake update verdict` in the consumer's nix-config,
   rebuild, then verify `launchctl list <label>`, the log in the state dir and
   one `verdict publish` end to end. Never run the server from a working tree.

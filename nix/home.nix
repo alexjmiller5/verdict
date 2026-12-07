@@ -5,6 +5,7 @@ self:
 
 let
   cfg = config.programs.verdict;
+  proxyHeadersCommand = builtins.toJSON cfg.proxyHeadersCommand;
 in
 {
   options.programs.verdict = {
@@ -23,6 +24,16 @@ in
         are built from it, so use the name the reviewer's browser reaches.
       '';
       example = "http://host.example.ts.net:7071";
+    };
+
+    proxyHeadersCommand = lib.mkOption {
+      type = lib.types.nullOr (lib.types.nonEmptyListOf lib.types.str);
+      default = null;
+      description = ''
+        Non-secret argv for the command that returns request headers as JSON.
+        Exported as VERDICT_PROXY_HEADERS_COMMAND. Verdict executes it directly.
+      '';
+      example = [ "/path/to/credential-helper" "headers" ];
     };
 
     publishHook = lib.mkOption {
@@ -48,12 +59,18 @@ in
     ];
     home.sessionVariables = {
       VERDICT_URL = cfg.url;
-    } // lib.optionalAttrs (cfg.publishHook != null) { VERDICT_PUBLISH_HOOK = cfg.publishHook; };
+    }
+    // lib.optionalAttrs (cfg.proxyHeadersCommand != null) {
+      VERDICT_PROXY_HEADERS_COMMAND = proxyHeadersCommand;
+    }
+    // lib.optionalAttrs (cfg.publishHook != null) { VERDICT_PUBLISH_HOOK = cfg.publishHook; };
     # Session variables reach only shells that read them fresh. Shells that
     # inherit an older session's environment (terminal multiplexer panes, ssh
     # commands) skip them, and .zshenv runs in every zsh.
     programs.zsh.envExtra = lib.mkAfter (
       "export VERDICT_URL=${lib.escapeShellArg cfg.url}\n"
+      + lib.optionalString (cfg.proxyHeadersCommand != null)
+        "export VERDICT_PROXY_HEADERS_COMMAND=${lib.escapeShellArg proxyHeadersCommand}\n"
       + lib.optionalString (cfg.publishHook != null)
         "export VERDICT_PUBLISH_HOOK=${lib.escapeShellArg cfg.publishHook}\n"
     );

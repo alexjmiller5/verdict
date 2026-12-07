@@ -330,3 +330,93 @@ def test_proxy_headers_from_environment(monkeypatch):
     with client(Settings()) as http:
         request = http.build_request("GET", "/api/reviews")
     assert request.headers["X-Test-Access"] == "synthetic"
+
+
+def test_proxy_headers_command_for_show_and_each_wait_request(tmp_path, monkeypatch, capsys):
+    invocations = tmp_path / "invocations"
+    command = [
+        sys.executable,
+        "-c",
+        (
+            "import json, pathlib, sys; assert sys.argv[2] == 'literal ; *'; "
+            "p = pathlib.Path(sys.argv[1]); p.open('a').write('run' + chr(10)); "
+            "print(json.dumps({'X-Test-Access': 'synthetic'}))"
+        ),
+        str(invocations),
+        "literal ; *",
+    ]
+    monkeypatch.delenv("VERDICT_PROXY_HEADERS", raising=False)
+    monkeypatch.setenv("VERDICT_PROXY_HEADERS_COMMAND", json.dumps(command))
+    monkeypatch.setenv("VERDICT_URL", "https://verdict.example.test")
+    calls = []
+
+    def respond(request):
+        assert request.headers.get("X-Test-Access") == "synthetic"
+        calls.append((request.method, request.url.path))
+        status = "done" if len(calls) > 3 else "open"
+        return httpx.Response(200, json={"version": len(calls), "status": status})
+
+    original_client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: original_client(**kwargs, transport=httpx.MockTransport(respond)),
+    )
+    assert run(capsys, "show", "synthetic")[0] == 0
+    assert run(capsys, "wait", "synthetic", "--timeout", "10")[0] == 0
+    assert calls == [
+        ("GET", "/api/reviews/synthetic"),
+        ("POST", "/api/reviews/synthetic/waiters"),
+        ("GET", "/api/reviews/synthetic"),
+        ("POST", "/api/reviews/synthetic/waiters"),
+        ("GET", "/api/reviews/synthetic"),
+    ]
+    assert invocations.read_text().splitlines() == ["run", "run"]
+
+
+@pytest.mark.parametrize(
+    ("direct", "expected"), [('{"X-Test-Access":"direct"}', "direct"), ("{}", None)]
+)
+def test_explicit_proxy_headers_override_even_an_invalid_command(monkeypatch, direct, expected):
+    monkeypatch.setenv("VERDICT_PROXY_HEADERS", direct)
+    monkeypatch.setenv("VERDICT_PROXY_HEADERS_COMMAND", "invalid synthetic configuration")
+    with client(Settings()) as http:
+        assert http.build_request("GET", "/api/reviews").headers.get("X-Test-Access") == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "timeout"),
+    [
+        ("not an argv: fixture-secret", None),
+        (json.dumps(["/nonexistent/verdict-fixture-binary"]), None),
+        (json.dumps([sys.executable, "-c", "import sys; sys.exit('fixture-secret')"]), None),
+        (json.dumps([sys.executable, "-c", "print('fixture-secret')"]), None),
+        (json.dumps([sys.executable, "-c", "print('{\"X-Test-Access\":3}')"]), None),
+        (
+            json.dumps(
+                [
+                    sys.executable,
+                    "-c",
+                    f"print({json.dumps({'X-Test-Access': 'fixture-secret' + chr(10) + 'invalid'})!r})",
+                ]
+            ),
+            None,
+        ),
+        (json.dumps([sys.executable, "-c", "print('{}')"]), None),
+        (json.dumps([sys.executable, "-c", "import time; time.sleep(10)"]), 0.05),
+    ],
+)
+def test_proxy_headers_command_failure_blocks_requests(monkeypatch, capfd, command, timeout):
+    monkeypatch.delenv("VERDICT_PROXY_HEADERS", raising=False)
+    monkeypatch.setenv("VERDICT_PROXY_HEADERS_COMMAND", command)
+    if timeout is not None:
+        monkeypatch.setattr("verdict.config.PROXY_HEADERS_COMMAND_TIMEOUT", timeout, raising=False)
+
+    def no_request(**kwargs):
+        pytest.fail("constructed an HTTP client with missing or unsafe credentials")
+
+    monkeypatch.setattr(httpx, "Client", no_request)
+    with pytest.raises(SystemExit, match="proxy headers command failed") as err:
+        cli(["show", "synthetic"])
+    assert "fixture-secret" not in str(err.value)
+    assert capfd.readouterr() == ("", "")

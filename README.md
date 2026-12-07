@@ -61,6 +61,30 @@ Configuration is `VERDICT_*` environment variables: `VERDICT_URL` (client),
 `VERDICT_STALE_DAYS` (7). Closed reviews are retained. The CLI still sends
 `VERDICT_PURGE_DAYS` for compatibility with older servers.
 
+For protected origins, set `programs.verdict.proxyHeadersCommand` to an argv
+list, for example `[ "/path/to/credential-helper" "headers" ]`. The module
+exports the same JSON argv in its session variables and `.zshenv`. Outside
+Home Manager the equivalent configuration is:
+
+```sh
+export VERDICT_URL='https://verdict.example.test'
+export VERDICT_PROXY_HEADERS_COMMAND='["/path/to/credential-helper","headers"]'
+```
+
+Verdict executes the argv directly once per CLI invocation that uses HTTP.
+For `verdict wait`, the same headers cover each heartbeat and long poll.
+The command has five seconds to return a nonempty JSON object of header names
+and string values on stdout. An execution error, timeout, or invalid output
+stops the CLI before any HTTP request. Verdict discards the helper's stderr
+and keeps its output in memory. An explicitly set `VERDICT_PROXY_HEADERS`
+JSON object takes precedence, including `{}`.
+
+For an `agent-wake` job that runs `verdict wait`, carry the two non-secret
+variables shown above through the job's environment, including the exact
+JSON string in `VERDICT_PROXY_HEADERS_COMMAND`. Keep only executable paths
+and non-secret arguments there. Leave `VERDICT_PROXY_HEADERS` unset in the
+job so the helper can resolve credentials in the job's own execution context.
+
 See [AGENTS.md](AGENTS.md) for the architecture, page contract and API.
 
 ## Local Cloudflare pilot
