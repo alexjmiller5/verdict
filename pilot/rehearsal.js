@@ -1,5 +1,6 @@
 // Wrangler local entry point. The hosted bundle only ships worker.js and Access.
 import worker, { decodeFiles } from "./worker.js";
+import { apiPath } from "./access.js";
 
 const prefixRoot = "synthetic-rehearsal/";
 const select = "SELECT number,state,asset_prefix FROM reviews WHERE id=?";
@@ -28,7 +29,7 @@ async function parseSnapshot(snapshot) {
     throw new SyntaxError("Invalid synthetic snapshot");
   const result = [];
   for (const { state: { number, ...state }, files: source } of reviews) {
-    if (!/^[A-Za-z0-9]{8}$/.test(state.id) || ids.has(state.id)
+    if (typeof state.id !== "string" || apiPath.exec("/api/reviews/" + state.id)?.[1] !== state.id || ids.has(state.id)
       || !Number.isSafeInteger(number) || number < 1 || number > lastNumber || numbers.has(number)
       || !["open", "done", "closed"].includes(state.status) || !Array.isArray(state.waiters))
       throw new SyntaxError("Invalid synthetic review identity or state");
@@ -72,6 +73,11 @@ async function restore(env, snapshot, interruptAssetWrite) {
   if (before.some(Boolean)) {
     if (await sameImport(db, bucket, snapshot, before)) return 200;
     throw new Conflict("Review ID already exists with different state");
+  }
+
+  for (const { number } of reviews) {
+    if (await db.prepare("SELECT id FROM reviews WHERE number=?").bind(number).first())
+      throw new Conflict("Review number is already in use");
   }
 
   const nonce = crypto.randomUUID();
@@ -118,12 +124,57 @@ async function restore(env, snapshot, interruptAssetWrite) {
   }
 }
 
+function encode(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
+}
+
+async function snapshotFixture({ REVIEWS: db, FILES: bucket }) {
+  // This test driver owns all writes and calls this only between writes.
+  const [rows, sequence] = await db.batch([
+    db.prepare("SELECT id,number,state,asset_prefix FROM reviews ORDER BY number"),
+    db.prepare("SELECT seq FROM sqlite_sequence WHERE name='reviews'"),
+  ]);
+  const reviews = [];
+  for (const row of rows.results) {
+    const state = { ...JSON.parse(row.state), number: row.number };
+    if (state.id !== row.id) throw new Conflict("D1 review ID mismatch");
+    const files = Object.create(null);
+    let cursor;
+    do {
+      const page = await bucket.list({ prefix: row.asset_prefix, cursor });
+      for (const { key } of page.objects) {
+        const object = await bucket.get(key);
+        if (!object) throw new Conflict("Attachment disappeared");
+        const bytes = new Uint8Array(await object.arrayBuffer());
+        const name = key.slice(row.asset_prefix.length);
+        files[name] = { base64: encode(bytes), sha256: await digest(bytes) };
+      }
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    reviews.push({ state, files });
+  }
+  return { lastNumber: sequence.results[0]?.seq ?? 0, reviews };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname !== "/__rehearse") return worker.fetch(request, env, ctx);
+    if (!["/__rehearse", "/__rehearse/snapshot"].includes(url.pathname))
+      return worker.fetch(request, env, ctx);
     if (env.LOCAL_PILOT !== "1" || ctx.access?.aud !== env.ACCESS_AUDIENCE)
       return Response.json({ error: "Access required" }, { status: 403 });
+    if (url.pathname === "/__rehearse/snapshot") {
+      if (request.method !== "GET") return new Response(null, { status: 405 });
+      try {
+        return Response.json(await snapshotFixture(env));
+      } catch (cause) {
+        return Response.json({ error: String(cause) }, { status: 503 });
+      }
+    }
     if (request.method === "GET")
       return Response.json({ staged: (await env.FILES.list({ prefix: prefixRoot })).objects.length });
     if (request.method !== "POST") return new Response(null, { status: 405 });

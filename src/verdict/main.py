@@ -349,7 +349,26 @@ def cli(argv: list[str] | None = None) -> int:
     )
     p.set_defaults(fn=serve)
 
+    p = sub.add_parser("export", help="snapshot an explicitly named, fenced mini store offline")
+    p.add_argument("store", type=Path)
+    p.add_argument("snapshot", type=Path)
+    p.add_argument("--fenced", action="store_true")
+
+    p = sub.add_parser("verify", help="verify an offline review snapshot")
+    p.add_argument("snapshot", type=Path)
+    p.add_argument("--sha256", help="expected digest of the full snapshot")
+
+    p = sub.add_parser("restore", help="restore a snapshot to a new, inactive mini store offline")
+    p.add_argument("snapshot", type=Path)
+    p.add_argument("store", type=Path)
+    p.add_argument("--inactive", action="store_true")
+    p.add_argument("--sha256", help="expected digest of the full snapshot")
+
     args = parser.parse_args(argv)
+    if args.command in {"export", "verify", "restore"}:
+        from .migration import run
+
+        return run(args)
     try:
         return args.fn(args, Settings())
     except httpx.HTTPStatusError as err:

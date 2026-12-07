@@ -111,7 +111,7 @@ async function until(test) { while (!test()) await pause(); }
 """
 
 
-def source_fixture(root):
+def source_fixture(root, env):
     store = Store(root / "synthetic-source")
     seed = store.create("Deleted prior synthetic", None, {"index.html": b"Synthetic"})
     store.delete(seed)
@@ -134,28 +134,45 @@ def source_fixture(root):
         reviews.append(rid)
     discarded = store.create("Deleted synthetic", None, {"index.html": b"Synthetic"})
     store.delete(discarded)
-    snapshot = []
-    for rid in reviews:
-        state = store.get(rid)
-        folder = store.reviews_dir / rid / "files"
-        snapshot.append(
-            {
-                "state": state,
-                "files": {
-                    path.relative_to(folder).as_posix(): {
-                        "base64": base64.b64encode(path.read_bytes()).decode(),
-                        "sha256": sha256(path.read_bytes()).hexdigest(),
-                    }
-                    for path in sorted(folder.rglob("*"))
-                    if path.is_file()
-                },
-            }
-        )
-    return {"lastNumber": store.last_number, "reviews": snapshot}
+    archive = root / "mini-export.json"
+    command(root, env, ["verdict", "export", str(store.root), str(archive), "--fenced"])
+    snapshot = json.loads(archive.read_bytes())
+    for entry, rid in zip(snapshot["reviews"], reviews, strict=True):
+        assert entry["state"] == store.get(rid)
+    return snapshot
 
 
-def exercise_migration(root, client):
-    snapshot = source_fixture(root)
+def reverse_restore(root, env, client, label):
+    # Only the local fixture driver can write during this sequential exercise.
+    response = client.get("/__rehearse/snapshot").raise_for_status()
+    archive, destination = root / f"{label}.json", root / label
+    archive.write_bytes(response.content)
+    digest = sha256(response.content).hexdigest()
+    command(root, env, ["verdict", "verify", str(archive), "--sha256", digest])
+    command(
+        root,
+        env,
+        ["verdict", "restore", str(archive), str(destination), "--inactive", "--sha256", digest],
+    )
+    snapshot = response.json()
+    store = Store(destination)
+    assert store.last_number == snapshot["lastNumber"]
+    assert len(store.list()) == len(snapshot["reviews"])
+    for entry in snapshot["reviews"]:
+        rid = entry["state"]["id"]
+        assert store.get(rid) == client.get(f"/api/reviews/{rid}").raise_for_status().json()
+        assert store.get(rid) == entry["state"]
+        for name, file in entry["files"].items():
+            actual = store.file_path(rid, name).read_bytes()
+            assert actual == base64.b64decode(file["base64"])
+            assert sha256(actual).hexdigest() == file["sha256"]
+            if name != "index.html":
+                assert client.get(f"/r/{rid}/{quote(name)}").raise_for_status().content == actual
+    return store
+
+
+def exercise_migration(root, env, client):
+    snapshot = source_fixture(root, env)
     existing = (
         client.post(
             "/api/reviews",
@@ -172,7 +189,7 @@ def exercise_migration(root, client):
     assert client.post("/__rehearse?fail=asset", json=snapshot).status_code == 503
     conflict = json.loads(json.dumps(snapshot))
     conflict["reviews"][1]["state"]["number"] = existing["number"]
-    assert client.post("/__rehearse", json=conflict).status_code == 409
+    assert client.post("/__rehearse?fail=asset", json=conflict).status_code == 409
     assert client.get("/__rehearse").json() == {"staged": 0}
     assert client.get(f"/api/reviews/{existing['id']}").json()["title"] == "Existing pilot fixture"
     for entry in snapshot["reviews"]:
@@ -194,12 +211,48 @@ def exercise_migration(root, client):
         listed.index(f'data-review="{entry["state"]["id"]}"') for entry in snapshot["reviews"]
     ]
     assert positions == sorted(positions)
+    restored = reverse_restore(root, env, client, "before-cloud-writes")
+    assert restored.last_number == snapshot["lastNumber"]
+    assert restored.last_number > max(review["number"] for review in restored.list())
+    next_id = restored.create("Next mini fixture", None, {"index.html": b"fixture"})
+    assert restored.get(next_id)["number"] == snapshot["lastNumber"] + 1
+
     new = (
-        client.post("/api/reviews", json={"files": {"index.html": "SGk="}})
+        client.post(
+            "/api/reviews",
+            json={"files": {"index.html": "SGk=", "discard.bin": "AAE="}},
+        )
         .raise_for_status()
         .json()
     )
     assert new["number"] == snapshot["lastNumber"] + 1
+    rid = new["id"]
+    assert len(rid) == 16
+    cloud_bytes = b"\x00\x81\xfe\xff"
+    client.put(
+        f"/api/reviews/{rid}/files",
+        json={
+            "files": {
+                "index.html": "SGk=",
+                "assets/cloud.bin": base64.b64encode(cloud_bytes).decode(),
+            }
+        },
+    ).raise_for_status()
+    note = {"item": "answer", "selector": "#answer", "text": "Synthetic cloud comment"}
+    client.put(
+        f"/api/reviews/{rid}/state",
+        json={
+            "answers": {"answer": {"choice": "Fixture", "text": "Cloud note"}},
+            "comments": [note],
+            "status": "done",
+        },
+    ).raise_for_status()
+    restored = reverse_restore(root, env, client, "after-cloud-writes")
+    assert restored.get(rid)["status"] == "done"
+    assert restored.get(rid)["answers"] == {"answer": {"choice": "Fixture", "text": "Cloud note"}}
+    assert restored.get(rid)["comments"] == [note]
+    assert restored.file_path(rid, "assets/cloud.bin").read_bytes() == cloud_bytes
+    assert restored.file_path(rid, "discard.bin") is None
 
     report = client.post("/api/gc", json={"stale_days": 7}).raise_for_status().json()
     assert set(report["stale_open"]) == {entry["state"]["id"] for entry in snapshot["reviews"][:2]}
@@ -352,6 +405,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", help="Path to Chrome for a separate headless reviewer")
     options = parser.parse_args()
+    if shutil.disk_usage(tempfile.gettempdir()).free < 2 * 1024**3 + 64 * 1024**2:
+        raise SystemExit("Need 2 GiB free after local Wrangler fixture staging")
     with tempfile.TemporaryDirectory(prefix="verdict-cloud-pilot-") as directory:
         root = Path(directory)
         with socket.socket() as sock:
@@ -364,6 +419,7 @@ def main():
             "WRANGLER_SEND_METRICS": "false",
             "VERDICT_URL": url,
             "VERDICT_PUBLISH_HOOK": "",
+            "VERDICT_PROXY_HEADERS": "{}",
         }
         config = {
             "name": "verdict-local-pilot",
@@ -382,6 +438,7 @@ def main():
             "r2_buckets": [{"binding": "FILES", "bucket_name": "verdict-local"}],
         }
         write_bundle(root)
+        assert not (root / "rehearsal.js").exists()
         shutil.copy(ROOT / "pilot" / "rehearsal.js", root / "rehearsal.js")
         (root / "wrangler.json").write_text(json.dumps(config))
         command(
@@ -417,13 +474,14 @@ def main():
                 try:
                     start(worker, client, log)
                     if authorized:
-                        exercise_migration(root, client)
+                        exercise_migration(root, env, client)
                         exercise(root, env, client, options.browser)
                     else:
                         assert client.get("/api/reviews").status_code == 403
                         assert client.get("/_verdict/verdict.js").status_code == 403
                         assert client.post("/api/reviews", json={}).status_code == 403
                         assert client.post("/__rehearse", json={}).status_code == 403
+                        assert client.get("/__rehearse/snapshot").status_code == 403
                 finally:
                     worker.terminate()
                     worker.wait(timeout=5)

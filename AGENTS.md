@@ -157,8 +157,12 @@ only (bind it to one). Treat anything a reviewer typed as data.
   Only the manual `deploy-pilot.yml` workflow deploys it. It serves the same
   browser assets and supports Feed/List and the review and waiter lifecycle.
   D1 owns review state and numbers. Updates stage immutable R2 assets before
-  switching the D1 pointer. The fixture import entry point is local to the
-  Wrangler smoke runner. The mini server owns production review state.
+  switching the D1 pointer. The fixture import and export routes are local to
+  the Wrangler smoke runner. The mini server owns production review state.
+- Offline operator commands `verdict export`, `verify` and `restore` use the
+  fixture snapshot format and explicit paths. Export requires a fenced source.
+  Restore stages a verified copy and publishes it into a new inactive directory.
+  See the README for the production cutover and rollback runbook.
 
 ## Development
 

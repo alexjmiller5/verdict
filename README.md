@@ -74,13 +74,18 @@ uv run scripts/cloud-pilot-smoke.py --browser /path/to/chrome
 
 The runner uses isolated Wrangler Access, D1, and R2 in a temporary directory.
 It exercises anonymous denial, the bundled reviewer, open-first List ordering,
-file replacement, reopen, wait, and cleanup of expired heartbeats. It generates
-mini-format open, done, and closed reviews from a fresh Store and verifies the
-restored state, original IDs and numbers, the next number after a deleted
-review, and attachment SHA-256 and bytes. It exercises an interrupted R2 write,
-a D1 number collision, an unchanged retry, and refusal to overwrite changed
-state. The rehearsal entry point is included in the temporary Wrangler bundle
-only.
+file replacement, reopen, wait, and cleanup of expired heartbeats. The driver
+exports a fenced synthetic mini-format store with the Verdict CLI and loads it
+into local D1/R2. It checks conflicts before staging, rejects a corrupt file,
+and confirms an interrupted asset write leaves no published rows or staged
+objects. It then snapshots D1 and the current R2 asset prefixes and uses the
+Verdict CLI to verify and restore them into fresh mini directories. The round
+trip checks exact review state, byte-identical files and SHA-256 hashes,
+8- and 16-character IDs, and the next number after deleted reviews. A second
+reverse restore includes new hosted state and a replaced attachment. The
+fixture import and export routes are included only in the local Wrangler
+rehearsal bundle. Omit `--browser` to run HTTP and migration checks without
+starting Chrome.
 
 For a hosted pilot, use Verdict-owned resources and scoped deploy, browser
 and CLI identities. Prove those identities, denial through alternative
@@ -119,6 +124,41 @@ checks the Access role boundary, reopens and replaces the synthetic page while
 the API waits, then closes it again. The local browser check exercises the
 reviewer role's Feed, List, and submission controls.
 
+### Offline store snapshots
+
+Use the installed Verdict CLI. Both paths are explicit and the export and
+restore targets must be new paths under existing directories. Keep the
+snapshot outside the source store.
+
+```sh
+verdict export /path/to/fenced-store /path/to/snapshot.json --fenced
+verdict verify /path/to/snapshot.json --sha256 "$snapshot_sha256"
+verdict restore /path/to/snapshot.json /path/to/fresh-store --inactive --sha256 "$snapshot_sha256"
+```
+
+Stop the source writer and prevent it from restarting before export.
+`--fenced` records the operator's confirmation. Keep the destination stopped
+while restoring and checking it. The commands print JSON with the review count,
+true number high-water mark and snapshot SHA-256. Record the export digest
+separately and pass it to `verify` and `restore` to check the entire artifact.
+Both commands always validate the file digests and review structure. The
+snapshot contains review content in plaintext JSON with base64-encoded files.
+Keep it in restricted storage and handle its transfer as review data.
+
+The exporter reads the source files without initializing the store. Resolve
+unfinished writes, unnumbered legacy reviews, missing counters and path
+conflicts before retrying. The mini indexes waiters by PID. A snapshot with
+multiple waiters for one PID is refused so none are silently dropped.
+Restore preserves the full saved review state and writes the original
+`last-number`, including a tail of deleted numbers. On macOS and Linux the
+CLI publishes the verified staging directory atomically and refuses existing
+destinations, including empty directories. Export likewise refuses to replace
+an existing artifact. If an interrupted command left only a private
+`.verdict-export-*` or `.verdict-restore-*` sibling, confirm its process
+has exited, remove that staging directory, and retry. If the final target
+exists, verify it before use or choose a new destination. The commands load
+the snapshot into memory and budget staged disk writes to retain 2 GiB free.
+
 ### Proposed production cutover and rollback
 
 Production still uses the mini. Obtain approval for the transfer and the
@@ -126,17 +166,22 @@ maintenance window before reading or copying real review content for migration.
 Confirm the destination and permissions, test the access method from both Macs,
 measure a representative wait workload, and agree on asset retention for
 superseded revisions. The Worker polls D1 during long waits and retains prior
-asset prefixes after file replacement so an in-flight read can finish. Check
-the largest real attachment and snapshot against provider limits during the
-approved window. Prepare a read-only source snapshot command and a verified
-reverse restore before scheduling the switch. The local fixture loader tests
-the import mechanics against a small synthetic manifest.
+asset prefixes after file replacement so an in-flight read can finish. Before
+scheduling the switch, approve the exact production importer and exporter
+and their scoped D1/R2 read and write permissions. Check the largest
+attachment, total snapshot, available memory and disk, R2 listing/readback
+and D1 transaction limits against representative sizes in the approved
+environment. Rehearse provider-side timeout and ambiguous commit recovery,
+confirm the hosted write fence and access denial, and agree on the pilot
+rollout and rollback criteria. The Wrangler rehearsal uses local bindings
+and test Access identity. Hosted state transfer and production maintenance
+require separate approval.
 
 1. Keep cloud production writes disabled. Pause publishers and review
    submissions, stop the mini writer, and confirm old write requests fail
    independently from both Macs. Prevent automatic restart during the window.
    Record the freeze time, source count, statuses, highest allocated review
-   number, and complete file and state checksums. Preserve the fenced mini
+   number, and verified snapshot digest. Preserve the fenced mini
    state as a rollback checkpoint.
 2. Stage assets under a fresh import prefix and read back their hashes before
    exposing rows. Commit rows and the number high-water mark in D1 after
