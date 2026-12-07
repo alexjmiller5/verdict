@@ -169,8 +169,10 @@ const escapeHtml = text => String(text).replace(/[&<>"']/g, char => ({
 const metadata = {
   viewport: '<meta name="viewport" content="width=device-width, initial-scale=1">',
   icon: '<link rel="icon" type="image/svg+xml" href="/_verdict/favicon.svg">',
-  "apple-touch-icon": '<link rel="apple-touch-icon" sizes="180x180" href="/_verdict/apple-touch-icon.png">',
-  manifest: '<link rel="manifest" href="/_verdict/manifest.webmanifest">',
+  // The iOS share sheet can resolve the inline icon without the browser's Access cookie.
+  "apple-touch-icon": '<link rel="apple-touch-icon" sizes="180x180" href="/_verdict/apple-touch-icon.png">'
+    + `<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,${assets["apple-touch-icon.png"]}">`,
+  manifest: '<link rel="manifest" href="/_verdict/manifest.webmanifest" crossorigin="use-credentials">',
   "theme-color": '<meta name="theme-color" content="#10213d">',
   "apple-mobile-web-app-capable": '<meta name="apple-mobile-web-app-capable" content="yes">',
   "apple-mobile-web-app-title": '<meta name="apple-mobile-web-app-title" content="Verdict">',

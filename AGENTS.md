@@ -212,8 +212,11 @@ The front page lists every retained review. Each review has a durable sequential
 Review pages and the index supply a local Verdict favicon, Apple touch icon and
 home-screen manifest. The SVG master depicts a reviewed page and approval mark;
 180/192/512 PNGs use an opaque background and a mask-safe inset. Existing explicit
-author metadata wins. Header injection parses actual tags, preserves a leading
-doctype and ignores tag-like strings in scripts/comments.
+author metadata wins. The hosted Worker also embeds the default touch PNG in
+the page for iOS installation without a second authenticated request, and the
+default manifest link requests browser credentials. Header injection parses
+actual tags, preserves a leading doctype and ignores tag-like strings in
+scripts/comments.
 Mobile text fields use 16px text and the review/index use fast-tap manipulation
 behavior to reduce accidental zoom. Browser-controlled pinch zoom remains subject
 to the browser; a web page cannot promise to disable Safari's zoom policy.

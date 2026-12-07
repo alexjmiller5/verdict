@@ -1,12 +1,14 @@
 """Exercise the production Worker protocol against isolated synthetic data only."""
 
 import argparse
+import base64
 import json
 import os
 import runpy
 import shutil
 import socket
 import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -36,6 +38,36 @@ export default {
   }
 };
 """
+
+
+def check_install_metadata(reviewer, path):
+    class PageLinks(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.links = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "link":
+                self.links.append(dict(attrs))
+
+    page = PageLinks()
+    page.feed(reviewer.get(path).raise_for_status().text)
+    touch_icons = [link["href"] for link in page.links if link.get("rel") == "apple-touch-icon"]
+    assert len(touch_icons) == 2
+    assert touch_icons[0] == "/_verdict/apple-touch-icon.png"
+    prefix, image = touch_icons[-1].split(",", 1)
+    assert prefix == "data:image/png;base64"
+    touch_icon = reviewer.get(touch_icons[0]).raise_for_status()
+    assert touch_icon.headers["content-type"] == "image/png"
+    assert base64.b64decode(image, validate=True) == touch_icon.content
+    assert touch_icon.content == (ROOT / "src/verdict/static/apple-touch-icon.png").read_bytes()
+
+    manifest = next(link for link in page.links if link.get("rel") == "manifest")
+    assert manifest["crossorigin"] == "use-credentials"
+    assert manifest["href"] == "/_verdict/manifest.webmanifest"
+    response = reviewer.get(manifest["href"]).raise_for_status()
+    assert response.headers["content-type"] == "application/manifest+json"
+    assert response.json()["start_url"] == "/"
 
 
 def exercise(root, env, anonymous, operator, client, reviewer=None):
@@ -112,6 +144,10 @@ def exercise(root, env, anonymous, operator, client, reviewer=None):
     assert client.get("/api/reviews").status_code == 200
     assert client.post("/api/reviews", json={}).status_code == 503
     if reviewer:
+        for page in ("/", "/feed", "/list", f"/r/{rid}/"):
+            check_install_metadata(reviewer, page)
+        assert anonymous.get("/_verdict/apple-touch-icon.png").status_code in (302, 401, 403)
+        assert anonymous.get("/_verdict/manifest.webmanifest").status_code in (302, 401, 403)
         for review in source["reviews"]:
             link = "/r/" + review["state"]["id"] + "/"
             assert reviewer.get(link).status_code == 200
