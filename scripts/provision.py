@@ -15,6 +15,14 @@ OPERATOR = "op://4eeyrkqibibn7k4j6rz2fbzvxm/mxxpo6neiz3grdyrjj7rv7nume/credentia
 PILOT = "verdict-pilot"
 TOKEN_NAME = "Verdict CI Cloudflare Token"
 PILOT_CLI = "Verdict Pilot CLI"
+PRODUCTION_CI = "Verdict CI Cloudflare Production Token"
+HOSTED_WORKERS = ("verdict", "verdict-rehearsal")
+BOOTSTRAP_TOKENS = {
+    "production-operator": ("Verdict Migration Operator", "VERDICT_PRODUCTION_OPERATOR", "8760h"),
+    "rehearsal-operator": ("Verdict Rehearsal Operator", "VERDICT_REHEARSAL_OPERATOR", "168h"),
+    "rehearsal-cli": ("Verdict Rehearsal CLI", "VERDICT_REHEARSAL_CLI", "168h"),
+}
+CLIENT_TOKENS = {"mini": "Verdict Mini CLI", "laptop": "Verdict Laptop CLI"}
 CLI_FIELDS = {
     "VERDICT_PILOT_CLI_TOKEN_ID": "id",
     "VERDICT_PILOT_CLI_CLIENT_ID": "client_id",
@@ -62,34 +70,44 @@ def editor_policy(account, worker, editor_group):
     }
 
 
-def deploy_token(api, account):
-    if value := os.environ.get("VERDICT_SCOPED_EDITOR_TOKEN"):
+def deploy_token(api, account, *, production=False):
+    if not production and (value := os.environ.get("VERDICT_SCOPED_EDITOR_TOKEN")):
         return value
+    names = HOSTED_WORKERS if production else (PILOT,)
+    token_name = PRODUCTION_CI if production else TOKEN_NAME
     prefix = f"/accounts/{account}"
     workers = response_result(api.get(f"{prefix}/workers/workers"))
-    worker = [entry for entry in workers if entry["name"] == PILOT]
-    if len(worker) != 1:
-        raise SystemExit("Expected a single existing Verdict pilot Worker")
+    selected = [entry for entry in workers if entry["name"] in names]
+    if sorted(entry["name"] for entry in selected) != sorted(names):
+        raise SystemExit("Expected one existing Worker per Verdict target")
     groups = response_result(api.get(f"{prefix}/tokens/permission_groups"))
     editor = [group for group in groups if group["name"] == "Workers Editor"]
     if len(editor) != 1:
         raise SystemExit("Could not identify Cloudflare's Workers Editor permission")
     active = response_result(api.get(f"{prefix}/tokens"))
-    if any(token["name"] == TOKEN_NAME and token["status"] == "active" for token in active):
+    if any(token["name"] == token_name and token["status"] == "active" for token in active):
         raise SystemExit(
             "A live token already exists with this name; recover it before minting another"
         )
-    policy = editor_policy(account, worker[0]["id"], editor[0]["id"])
+    policy = editor_policy(account, selected[0]["id"], editor[0]["id"])
+    scope = policy["resources"][f"com.cloudflare.api.account.{account}"]
+    for worker in selected[1:]:
+        scope[f"com.cloudflare.edge.worker.script.{worker['id']}"] = "*"
     minted = response_result(
-        api.post(f"{prefix}/tokens", json={"name": TOKEN_NAME, "policies": [policy]})
+        api.post(f"{prefix}/tokens", json={"name": token_name, "policies": [policy]})
     )
     with httpx.Client(
         base_url=API,
         headers={"Authorization": "Bearer " + minted["value"]},
         timeout=20,
     ) as scoped:
-        response_result(scoped.get(f"{prefix}/workers/scripts/{PILOT}/settings"))
-        other = next((entry["name"] for entry in workers if entry["name"] != PILOT), None)
+        for worker_name in names:
+            response_result(scoped.get(f"{prefix}/workers/scripts/{worker_name}/settings"))
+        other = (
+            PILOT
+            if production
+            else next((entry["name"] for entry in workers if entry["name"] != PILOT), None)
+        )
         if other:
             denied = scoped.get(f"{prefix}/workers/scripts/{other}/settings")
             if denied.status_code not in (403, 404):
@@ -97,27 +115,72 @@ def deploy_token(api, account):
     return minted["value"]
 
 
-def pilot_cli_token(api, account):
+def service_token(api, account, name, duration):
     path = f"/accounts/{account}/access/service_tokens"
     existing = response_result(api.get(path, params={"per_page": 100}))
-    if any(token["name"] == PILOT_CLI for token in existing):
+    if any(token["name"] == name for token in existing):
         raise SystemExit(
             "The dedicated CLI token already exists; recover its secret before minting another"
         )
-    minted = response_result(api.post(path, json={"name": PILOT_CLI, "duration": "168h"}))
-    return {field: minted[key] for field, key in CLI_FIELDS.items()}
+    return response_result(api.post(path, json={"name": name, "duration": duration}))
+
+
+def token_fields(prefix):
+    return {f"{prefix}_CLIENT_ID": "client_id", f"{prefix}_CLIENT_SECRET": "client_secret"}
 
 
 def main():
+    hosted_batches = {
+        batch: token_fields(prefix) for batch, (_, prefix, _) in BOOTSTRAP_TOKENS.items()
+    }
     if sys.argv[1:] == ["--list"]:
-        print(*("account-id", "api-token", "VERDICT_PILOT_REVIEWER", *CLI_FIELDS), sep="\n")
+        names = [field for fields in hosted_batches.values() for field in fields]
+        print(
+            *(
+                "account-id",
+                "api-token",
+                "production-api-token",
+                "VERDICT_PILOT_REVIEWER",
+                *CLI_FIELDS,
+                *names,
+            ),
+            sep="\n",
+        )
         return
     if sys.argv[1:] == ["--batches"]:
-        print(json.dumps({"pilot-cli": list(CLI_FIELDS)}))
+        print(
+            json.dumps(
+                {"pilot-cli": list(CLI_FIELDS)}
+                | {batch: list(fields) for batch, fields in hosted_batches.items()}
+            )
+        )
         return
-    if sys.argv[1:] == ["--batch", "pilot-cli"]:
+    if len(sys.argv) == 3 and sys.argv[1] == "--batch":
+        batch = sys.argv[2]
+        if batch == "pilot-cli":
+            name, duration, fields = PILOT_CLI, "168h", CLI_FIELDS
+        elif batch in BOOTSTRAP_TOKENS:
+            name, _, duration = BOOTSTRAP_TOKENS[batch]
+            fields = hosted_batches[batch]
+        else:
+            raise SystemExit("Unknown bootstrap batch")
         with operator_client() as api:
-            print(json.dumps(pilot_cli_token(api, account_id(api))))
+            minted = service_token(api, account_id(api), name, duration)
+            print(json.dumps({field: minted[key] for field, key in fields.items()}))
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--client":
+        if sys.stdout.isatty() or sys.argv[2] not in CLIENT_TOKENS:
+            raise SystemExit("Pipe --client mini|laptop to the consumer's secure credential sink")
+        with operator_client() as api:
+            minted = service_token(api, account_id(api), CLIENT_TOKENS[sys.argv[2]], "8760h")
+            print(
+                json.dumps(
+                    {
+                        "CF-Access-Client-Id": minted["client_id"],
+                        "CF-Access-Client-Secret": minted["client_secret"],
+                    }
+                )
+            )
         return
     if len(sys.argv) != 3 or sys.argv[1] != "--field":
         raise SystemExit("Usage: provision.py --list | --field NAME")
@@ -134,6 +197,8 @@ def main():
         account = account_id(api)
         if field == "api-token":
             print(deploy_token(api, account))
+        elif field == "production-api-token":
+            print(deploy_token(api, account, production=True))
         elif field == "account-id":
             print(account)
         else:

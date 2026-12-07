@@ -36,21 +36,21 @@ def account_path(api):
     return f"/accounts/{account}"
 
 
-def provision(api, account, apply):
+def provision(api, account, apply, name=NAME, *, schema_files=("schema.sql",)):
     databases = f"{account}/d1/database"
-    matching = result(api.get(databases, params={"name": NAME}))
-    database = next((entry for entry in matching if entry["name"] == NAME), None)
-    bucket = f"{account}/r2/buckets/{NAME}"
+    matching = result(api.get(databases, params={"name": name}))
+    database = next((entry for entry in matching if entry["name"] == name), None)
+    bucket = f"{account}/r2/buckets/{name}"
     disk = api.get(bucket)
     if disk.status_code != 404:
         result(disk)
-    worker = f"{account}/workers/scripts/{NAME}"
+    worker = f"{account}/workers/scripts/{name}"
     existing = api.get(f"{worker}/settings")
     if existing.status_code != 404:
         result(existing)
-    print(f"D1 {NAME}: {'present' if database else 'missing'}")
-    print(f"R2 {NAME}: {'present' if disk.is_success else 'missing'}")
-    print(f"Worker {NAME}: {'present' if existing.is_success else 'missing'}")
+    print(f"D1 {name}: {'present' if database else 'missing'}")
+    print(f"R2 {name}: {'present' if disk.is_success else 'missing'}")
+    print(f"Worker {name}: {'present' if existing.is_success else 'missing'}")
     if not apply:
         return
 
@@ -58,14 +58,14 @@ def provision(api, account, apply):
         surface = result(api.get(f"{worker}/subdomain"))
         if surface["enabled"] or surface.get("previews_enabled"):
             raise SystemExit(
-                "The pilot already has an enabled URL; leave it to the deployment workflow."
+                "The Worker already has an enabled URL; leave it to the deployment workflow."
             )
     if not database:
-        database = result(api.post(databases, json={"name": NAME}))
-    schema = (ROOT / "pilot" / "schema.sql").read_text()
+        database = result(api.post(databases, json={"name": name}))
+    schema = "\n".join((ROOT / "pilot" / path).read_text() for path in schema_files)
     result(api.post(f"{databases}/{database['uuid']}/query", json={"sql": schema}))
     if not disk.is_success:
-        result(api.post(f"{account}/r2/buckets", json={"name": NAME, "storageClass": "Standard"}))
+        result(api.post(f"{account}/r2/buckets", json={"name": name, "storageClass": "Standard"}))
     if not existing.is_success:
         result(
             api.put(
@@ -83,7 +83,7 @@ def provision(api, account, apply):
                     ),
                     "worker.js": (
                         "worker.js",
-                        'export default {fetch(){return new Response("Pilot setup", {status:403})}}',
+                        'export default {fetch(){return new Response("Verdict setup", {status:403})}}',
                         "application/javascript+module",
                     ),
                 },
@@ -95,14 +95,16 @@ def provision(api, account, apply):
         raise SystemExit(
             "An existing pilot URL is enabled. Check the current cloud owner before proceeding."
         )
-    print(
-        "Pilot D1 schema applied, private R2 present, and Worker public and preview URLs disabled."
-    )
+    print("D1 schema applied, R2 present, and Worker production and preview URLs disabled.")
+    return database["uuid"]
 
 
-def access_app(worker_id, reviewer, service_token_id, identity_provider):
-    return {
-        "name": "Verdict Pilot",
+def access_app(
+    worker_id, reviewer, service_token_id, identity_provider, *, name="Verdict Pilot", operator=None
+):
+    cli_tokens = [service_token_id] if isinstance(service_token_id, str) else service_token_id
+    app = {
+        "name": name,
         "type": "self_hosted",
         "destinations": [{"type": "worker", "worker_id": worker_id}],
         "session_duration": "24h",
@@ -114,10 +116,19 @@ def access_app(worker_id, reviewer, service_token_id, identity_provider):
             {
                 "name": "CLI",
                 "decision": "non_identity",
-                "include": [{"service_token": {"token_id": service_token_id}}],
+                "include": [{"service_token": {"token_id": token}} for token in cli_tokens],
             },
         ],
     }
+    if operator:
+        app["policies"].append(
+            {
+                "name": "Operator",
+                "decision": "non_identity",
+                "include": [{"service_token": {"token_id": operator}}],
+            }
+        )
+    return app
 
 
 def configure_access(api, account, reviewer, service_token_id):

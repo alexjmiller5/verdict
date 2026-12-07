@@ -22,3 +22,9 @@ fmt:
 # Tail the installed server's log (on the host that runs it)
 logs:
     tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/verdict/verdict.log"
+
+# --- project-specific ---
+
+# Provision or verify Verdict-owned Cloudflare resources using operator auth.
+cloud target action:
+    uv run scripts/cf-production.py "{{target}}" "{{action}}"

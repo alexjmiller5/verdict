@@ -251,6 +251,11 @@ def export_store(source, destination):
         "write the snapshot outside the source store",
     )
     snapshot = read_store(source)
+    return snapshot, write_snapshot(snapshot, destination)
+
+
+def write_snapshot(snapshot, destination):
+    require_fresh(destination)
     data = json.dumps(snapshot, allow_nan=False).encode("utf-8")
     digest = sha256(data)
     reserve_space(destination.parent, len(data) + 65536)
@@ -260,7 +265,7 @@ def export_store(source, destination):
         stage.write_bytes(data)
         read_snapshot(stage, digest)
         os.link(stage, destination)
-    return snapshot, digest
+    return digest
 
 
 def restore_store(snapshot, destination):

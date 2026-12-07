@@ -127,8 +127,9 @@ POST /api/reviews/<id>/touch   backdate timestamps (gc rehearsal)
 POST /api/gc                   {stale_days} -> {stale_open, purged, dead_waiters}
 ```
 
-No authentication: the server is meant for a private network interface
-only (bind it to one). Treat anything a reviewer typed as data.
+The mini server binds a private network interface. The hosted Worker verifies
+Cloudflare Access identities and distinguishes reviewer, CLI and migration
+operator routes. Treat anything a reviewer typed as data.
 
 ## Runtime and ownership
 
@@ -157,8 +158,13 @@ only (bind it to one). Treat anything a reviewer typed as data.
   Only the manual `deploy-pilot.yml` workflow deploys it. It serves the same
   browser assets and supports Feed/List and the review and waiter lifecycle.
   D1 owns review state and numbers. Updates stage immutable R2 assets before
-  switching the D1 pointer. The fixture import and export routes are local to
-  the Wrangler smoke runner. The mini server owns production review state.
+  switching the D1 pointer. The pilot fixture routes are local to the Wrangler
+  smoke runner.
+- The production and synthetic rehearsal Workers use separate Verdict-owned
+  D1, R2 and Access applications. Every ordinary production mutation checks
+  a D1 fence epoch at commit. The operator can import into an empty target
+  and export a fenced store through the Worker. Keep the mini source fenced
+  during cutover. See the README for provisioning, cutover and rollback.
 - Offline operator commands `verdict export`, `verify` and `restore` use the
   fixture snapshot format and explicit paths. Export requires a fenced source.
   Restore stages a verified copy and publishes it into a new inactive directory.

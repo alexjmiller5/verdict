@@ -78,3 +78,24 @@ test("recognizes the signed Access service-token claims and rejects tampering", 
   const tampered = [header, encode(JSON.stringify({ ...claims, email: env.REVIEWER_EMAIL, sub: "reviewer" })), signature].join(".");
   expect(await signedIdentity(settings, tampered, load)).toBeNull();
 });
+
+test("separates both production clients from the migration operator", async () => {
+  const production = { ...env, CLI_CLIENT_ID: "mini.access,laptop.access", OPERATOR_CLIENT_ID: "operator.access", PRODUCTION: "1", REVIEWER_EMAIL_SHA256: "configured" };
+  const token = service_token_id => identity({ service_token_status: true, service_token_id });
+  for (const client of ["mini.access", "laptop.access"]) {
+    expect(await permits(production, token(client), "GET", "/api/reviews")).toBe(true);
+    expect(await permits(production, token(client), "GET", "/_migration")).toBe(false);
+  }
+  expect(await permits(production, browser, "GET", "/_migration")).toBe(false);
+  expect(await permits(production, token("operator.access"), "POST", "/_migration/begin")).toBe(true);
+  expect(await permits(production, token("operator.access"), "GET", "/api/reviews")).toBe(false);
+});
+
+
+test("hosted production authorizes a reviewer by the configured identity digest", async () => {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.REVIEWER_EMAIL));
+  const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+  const production = { ...env, PRODUCTION: "1", REVIEWER_EMAIL: "", REVIEWER_EMAIL_SHA256: digest };
+  expect(await permits(production, browser, "GET", "/")).toBe(true);
+  expect(await permits(production, identity({ email: "somebody@example.test" }), "GET", "/")).toBe(false);
+});

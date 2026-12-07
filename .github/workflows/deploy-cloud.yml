@@ -1,0 +1,65 @@
+name: Deploy protected Verdict
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Dedicated Access-protected target
+        required: true
+        type: choice
+        options: [rehearsal, production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdict-cloud-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v7
+      - name: Test Worker and checkpoint workflow
+        run: |
+          bun test pilot
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q tests/test_migration.py tests/test_cf_pilot.py tests/test_cloud_migrate.py
+          bun install --global wrangler@4.148.0
+          export PATH="$(bun pm bin --global):$PATH"
+          uv run scripts/cloud-production-smoke.py
+      - uses: 1Password/install-cli-action@v4
+      - uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: op://Verdict/Verdict CI Cloudflare Token/production-api-token
+          CLOUDFLARE_ACCOUNT_ID: op://Verdict/Verdict CI Cloudflare Token/account-id
+          VERDICT_PILOT_REVIEWER: op://Verdict/Verdict ENV/VERDICT_PILOT_REVIEWER
+      - name: Package and deploy Worker without preview URLs
+        env:
+          TARGET: ${{ inputs.target }}
+          VERDICT_REHEARSAL_ENABLED: ${{ vars.VERDICT_REHEARSAL_ENABLED }}
+          VERDICT_REHEARSAL_D1_ID: ${{ vars.VERDICT_REHEARSAL_D1_ID }}
+          VERDICT_REHEARSAL_ACCESS_AUDIENCE: ${{ vars.VERDICT_REHEARSAL_ACCESS_AUDIENCE }}
+          VERDICT_REHEARSAL_ACCESS_ISSUER: ${{ vars.VERDICT_REHEARSAL_ACCESS_ISSUER }}
+          VERDICT_REHEARSAL_CLI_CLIENT_ID: ${{ vars.VERDICT_REHEARSAL_CLI_CLIENT_ID }}
+          VERDICT_REHEARSAL_OPERATOR_CLIENT_ID: ${{ vars.VERDICT_REHEARSAL_OPERATOR_CLIENT_ID }}
+          VERDICT_PRODUCTION_ENABLED: ${{ vars.VERDICT_PRODUCTION_ENABLED }}
+          VERDICT_PRODUCTION_D1_ID: ${{ vars.VERDICT_PRODUCTION_D1_ID }}
+          VERDICT_PRODUCTION_ACCESS_AUDIENCE: ${{ vars.VERDICT_PRODUCTION_ACCESS_AUDIENCE }}
+          VERDICT_PRODUCTION_ACCESS_ISSUER: ${{ vars.VERDICT_PRODUCTION_ACCESS_ISSUER }}
+          VERDICT_PRODUCTION_CLI_CLIENT_ID: ${{ vars.VERDICT_PRODUCTION_CLI_CLIENT_ID }}
+          VERDICT_PRODUCTION_OPERATOR_CLIENT_ID: ${{ vars.VERDICT_PRODUCTION_OPERATOR_CLIENT_ID }}
+        run: |
+          python3 scripts/package_cloud_pilot.py "$RUNNER_TEMP/verdict" --target "$TARGET"
+          bunx wrangler@4.148.0 deploy --config "$RUNNER_TEMP/verdict/wrangler.json"

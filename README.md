@@ -159,51 +159,102 @@ has exited, remove that staging directory, and retry. If the final target
 exists, verify it before use or choose a new destination. The commands load
 the snapshot into memory and budget staged disk writes to retain 2 GiB free.
 
-### Proposed production cutover and rollback
+### Prepare the Cloudflare destination
 
-Production still uses the mini. Obtain approval for the transfer and the
-maintenance window before reading or copying real review content for migration.
-Confirm the destination and permissions, test the access method from both Macs,
-measure a representative wait workload, and agree on asset retention for
-superseded revisions. The Worker polls D1 during long waits and retains prior
-asset prefixes after file replacement so an in-flight read can finish. Before
-scheduling the switch, approve the exact production importer and exporter
-and their scoped D1/R2 read and write permissions. Check the largest
-attachment, total snapshot, available memory and disk, R2 listing/readback
-and D1 transaction limits against representative sizes in the approved
-environment. Rehearse provider-side timeout and ambiguous commit recovery,
-confirm the hosted write fence and access denial, and agree on the pilot
-rollout and rollback criteria. The Wrangler rehearsal uses local bindings
-and test Access identity. Hosted state transfer and production maintenance
-require separate approval.
+The production Worker uses its own D1 and private R2 bucket. The rehearsal
+uses the same code with a different Worker, Access app, database, bucket and
+service tokens. The hosted pilot remains independent. The production
+application starts fenced in D1. Deployment and redeployment leave the fence
+state intact. Preview URLs stay disabled.
 
-1. Keep cloud production writes disabled. Pause publishers and review
-   submissions, stop the mini writer, and confirm old write requests fail
-   independently from both Macs. Prevent automatic restart during the window.
-   Record the freeze time, source count, statuses, highest allocated review
-   number, and verified snapshot digest. Preserve the fenced mini
-   state as a rollback checkpoint.
-2. Stage assets under a fresh import prefix and read back their hashes before
-   exposing rows. Commit rows and the number high-water mark in D1 after
-   confirming the destination has no colliding IDs or review numbers. If an
-   import attempt fails, resolve any ambiguous commit against the destination
-   before removing staged assets or retrying. Stop on a conflict. Never
-   overwrite a conflicting review to get through cutover.
-3. While clients are still paused, compare the complete source and destination
-   manifests. Check open, done, and closed links and attachment bytes through
-   the reviewer access path. Old mini-hosted links keep their original origin
-   in existing messages. Provide the hosted index and remapped links containing
-   the same review IDs. Keep old writes fenced even if a read-only redirect is
-   later deployed. Change the CLI origin from both Macs and explicitly re-arm
-   outstanding wakes against the hosted origin. Confirm reviewer access and
-   CLI reachability from both Macs before allowing hosted production writes.
-4. If verification fails before the first hosted production write, keep hosted
-   writes disabled, put client and wake routing back on the mini, and resume
-   the fenced mini from its checkpoint. If the hosted service has accepted any
-   production writes, fence it and capture a new verified checkpoint first.
-   Restore that checkpoint into a separate inactive mini state directory and
-   compare every ID, status, answer, attachment checksum, and the number
-   high-water mark before resuming the mini. If hosted state is unavailable
-   or the reverse check fails, keep the write freeze and report the missing
-   interval. Resuming the old checkpoint after hosted writes requires an
-   explicit data-loss decision.
+1. With the provisioning credential in `CLOUDFLARE_API_TOKEN`, run
+   `just cloud rehearsal prepare` and `just cloud production prepare`.
+   Each Worker starts with a rejecting placeholder and a disabled public URL.
+2. Run project bootstrap for the scoped CI deployment token and the operator
+   and rehearsal Access credentials. Enroll the production clients separately.
+   For each client, run `uv run scripts/provision.py --client mini` or
+   `--client laptop` with stdout piped directly into that client's secure
+   credential sink. Minting refuses an existing token with the same role.
+3. With `VERDICT_REVIEWER` resolved from the verified reviewer identity and
+   `CLOUDFLARE_API_TOKEN` set to the provisioning credential, run
+   `uv run scripts/cf-production.py rehearsal access --set-ci-vars`.
+   Compare the protected Worker and token roles, set
+   `gh variable set VERDICT_REHEARSAL_ENABLED --body true`, and dispatch
+   `gh workflow run deploy-cloud.yml -f target=rehearsal`. Verify the workflow
+   result and `just cloud rehearsal check` before testing the live rehearsal.
+4. With the rehearsal credentials in `VERDICT_OPERATOR_HEADERS` and
+   `VERDICT_PROXY_HEADERS`, run
+   `uv run scripts/cloud-production-smoke.py --rehearsal-origin "$rehearsal_origin"`.
+   This exercises the real D1 and R2 bindings with synthetic data and
+   checks responses lost after file, row and finish commits. The rehearsal
+   starts empty and ends fenced with its synthetic checkpoint. The runner
+   refuses origins outside the dedicated rehearsal Worker.
+5. After the rehearsal passes, repeat Access configuration and deployment
+   for `production` using `VERDICT_PRODUCTION_ENABLED`. Run
+   `just cloud production check` and confirm the Access operator reports
+   `mode=empty`, `count=0`, `lastNumber=0`. Both clients must be denied the
+   operator endpoints. Check anonymous denial on the Worker origin before any
+   source transfer. The app validates the Access assertion and role.
+   Reviewers and clients have distinct application routes. Neither CI nor
+   clients receive account-wide D1 or R2 access.
+
+### Production cutover and rollback
+
+The transfer commands accept the snapshot checked by the installed offline
+CLI. Load `VERDICT_OPERATOR_HEADERS` from the operator's secure credential
+source as a JSON map of Access headers. Use the HTTPS origin verified above.
+Each request sends at most one attachment or review, up to 1 MiB, with up to
+128 attachments per imported review. Validate these bounds before sending any
+bytes. A row is imported only after its complete manifest matches the staged
+objects. The target admits exactly one snapshot digest and only into an empty
+database, number sequence and bucket. Retrying an ambiguous request keeps
+the same digest and keys. Conflicting IDs, numbers or bytes abort the run.
+Leave any staged data fenced while investigating. No repair requires deleting
+or replacing the source checkpoint.
+
+1. Pause publishers and review submissions, stop the mini writer, and prevent
+   automatic restart. Verify that the old endpoint can no longer write from
+   either Mac. Export and verify the fenced mini snapshot. Keep the mini state
+   and the snapshot as rollback checkpoints. Record the freeze time, digest,
+   review and asset counts, statuses, and last allocated number.
+2. With production clients still paused and writes fenced, import and confirm
+   readback. The importer does not print review content. It compares every
+   review, attachment byte and checksum, and the original number high-water.
+
+   ```sh
+   uv run scripts/cloud-migrate.py "$origin" status
+   uv run scripts/cloud-migrate.py "$origin" import "$snapshot" --sha256 "$snapshot_sha256"
+   uv run scripts/cloud-migrate.py "$origin" verify "$snapshot" --sha256 "$snapshot_sha256"
+   ```
+
+3. Verify open, done and closed links and attachment bytes through reviewer
+   Access. Existing links use the old origin. Remap those links to the hosted
+   origin while preserving the IDs. Set both Macs' client origin and re-arm
+   outstanding wakes for the new origin. Prove reviewer and both independent
+   client identities can read before allowing hosted writes. Only after the
+   mini has been fenced and client routing and readback are verified, run:
+
+   ```sh
+   uv run scripts/cloud-migrate.py "$origin" activate "$snapshot" --sha256 "$snapshot_sha256"
+   ```
+
+   Activation checks the full checkpoint again and uses its fence epoch.
+   Every ordinary D1 mutation checks its admitted epoch at commit, so an old
+   request cannot start writing again after a fence-and-reactivate cycle.
+4. If verification fails before the first hosted write, keep hosted writes
+   fenced, route clients and wakes back to the mini and resume the mini
+   checkpoint. If hosted writes were accepted, fence the Worker and capture
+   its current checkpoint before changing routes:
+
+   ```sh
+   uv run scripts/cloud-migrate.py "$origin" fence
+   uv run scripts/cloud-migrate.py "$origin" export "$rollback_snapshot"
+   verdict verify "$rollback_snapshot" --sha256 "$rollback_sha256"
+   verdict restore "$rollback_snapshot" "$fresh_mini_store" --inactive --sha256 "$rollback_sha256"
+   ```
+
+   Use the digest printed by cloud export for `rollback_sha256`. Export
+   checks that the fence epoch stays fixed while reading. Verify the restored
+   directory before starting the mini. If cloud export or restoration fails,
+   keep the write freeze and identify the missing interval. Resuming the old
+   checkpoint after hosted writes requires an explicit data-loss decision.

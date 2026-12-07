@@ -1,4 +1,5 @@
-import { apiPath, pagePath, permits, signedIdentity } from "./access.js";
+import { apiPath, migrationPath, pagePath, permits, signedIdentity } from "./access.js";
+import { migration, writeEpoch, writeGate } from "./migration.js";
 import assets from "./assets.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -39,9 +40,13 @@ async function changeReview(env, id, apply) {
     const prefix = value?.prefix ?? row.asset_prefix;
     if (serialized === row.state && prefix === row.asset_prefix)
       return { state: publicState(row), value };
+    const guarded = env.PRODUCTION === "1";
     const result = await env.REVIEWS.prepare(
-      "UPDATE reviews SET state=?,asset_prefix=? WHERE id=? AND state=? AND asset_prefix=?"
-    ).bind(serialized, prefix, id, row.state, row.asset_prefix).run();
+      "UPDATE reviews SET state=?,asset_prefix=? WHERE id=? AND state=? AND asset_prefix=?" +
+      (guarded ? " AND " + writeGate : "")
+    ).bind(serialized, prefix, id, row.state, row.asset_prefix, ...(guarded ? [env.writeEpoch] : [])).run();
+    if (!result.meta.changes && guarded && (await writeEpoch(env.REVIEWS))?.epoch !== env.writeEpoch)
+      return false;
     if (result.meta.changes)
       return { state: { ...state, number: row.number }, value };
   }
@@ -111,9 +116,16 @@ async function createReview(request, env, url) {
     id, title: String(title || "Review"), task: task ?? null, status: "open", version: 1, revision: 1, created,
     updated: created, done_at: null, closed_at: null, answers: {}, comments: [], general: "", waiters: [],
   };
-  const { number } = await env.REVIEWS.prepare(
-    "INSERT INTO reviews(id,state,asset_prefix) VALUES(?,?,?) RETURNING number"
-  ).bind(id, JSON.stringify(state), prefix).first();
+  const guarded = env.PRODUCTION === "1";
+  const createdRow = await env.REVIEWS.prepare(
+    "INSERT INTO reviews(id,state,asset_prefix)" +
+    (guarded ? " SELECT ?,?,? WHERE " + writeGate : " VALUES(?,?,?)") + " RETURNING number"
+  ).bind(id, JSON.stringify(state), prefix, ...(guarded ? [env.writeEpoch] : [])).first();
+  if (!createdRow) {
+    await env.FILES.delete(decoded.map(([name]) => prefix + name));
+    return error("production writes are fenced", 503);
+  }
+  const { number } = createdRow;
   return json({ id, number, url: new URL("/r/" + id + "/", url).href }, 201);
 }
 
@@ -293,7 +305,8 @@ async function route(request, env) {
     const { pid, host = "" } = await request.json();
     if (!Number.isSafeInteger(pid) || typeof host !== "string") return error("invalid waiter", 400);
     const change = await changeReview(env, id, state => {
-      state.waiters = state.waiters.filter(waiter => waiter.pid !== pid || waiter.host !== host);
+      state.waiters = state.waiters.filter(waiter => waiter.pid !== pid
+        || env.PRODUCTION !== "1" && waiter.host !== host);
       state.waiters.push({ pid, host, seen: time() });
     });
     return changeResponse(change, { ok: true });
@@ -315,14 +328,27 @@ export default {
   async fetch(request, env, ctx) {
     let access = ctx.access;
     if (env.LOCAL_PILOT !== "1") {
+      access = null;
       const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
       const cookie = request.headers.get("Cookie")?.match(/(?:^|;\s*)CF_Authorization=([^;]+)/)?.[1];
       const identity = await signedIdentity(env, assertion || cookie);
       if (identity) access = { aud: env.ACCESS_AUDIENCE, getIdentity: () => identity };
     }
-    if (!await permits(env, access, request.method, new URL(request.url).pathname))
+    const path = new URL(request.url).pathname;
+    if (!await permits(env, access, request.method, path))
       return error("Access required", 403);
     try {
+      if (env.PRODUCTION === "1") {
+        if (migrationPath(path)) return await migration(request, env);
+        if (request.method !== "GET") {
+          const gate = await writeEpoch(env.REVIEWS);
+          if (!gate) return error("production writes are fenced", 503);
+          env = { ...env, writeEpoch: gate.epoch };
+        } else {
+          const control = await env.REVIEWS.prepare("SELECT mode FROM migration WHERE singleton=1").first();
+          if (!["fenced", "live"].includes(control?.mode)) return error("production is staging", 503);
+        }
+      }
       return await route(request, env);
     } catch (cause) {
       if (cause instanceof SyntaxError || cause instanceof DOMException && cause.name === "InvalidCharacterError")
