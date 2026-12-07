@@ -85,6 +85,40 @@ JSON string in `VERDICT_PROXY_HEADERS_COMMAND`. Keep only executable paths
 and non-secret arguments there. Leave `VERDICT_PROXY_HEADERS` unset in the
 job so the helper can resolve credentials in the job's own execution context.
 
+### macOS client credentials
+
+Enroll the device's two Access header values into its login Keychain by
+passing the JSON directly from the authorized mint to
+`verdict macos-credentials enroll` on that Mac. For example, use the
+installed `/absolute/path/to/verdict macos-credentials enroll` as the
+recipient command in the enrollment instructions below. The helper accepts
+input only through a pipe and stores it under service
+`com.verdict.proxy-headers`, account `access`. It verifies enrollment by
+reading back the item. A different credential already in that item must be
+removed in the native Keychain before re-enrolling.
+
+Use this Home Manager setting for retrieval:
+
+```nix
+programs.verdict.proxyHeadersCommand = [
+  "${lib.getExe' config.programs.verdict.package "verdict"}"
+  "macos-credentials"
+  "read"
+];
+```
+
+For a wake job, the equivalent non-secret value is
+`VERDICT_PROXY_HEADERS_COMMAND='["/absolute/path/to/verdict","macos-credentials","read"]'`.
+Carry the same `VERDICT_URL` and leave direct `VERDICT_PROXY_HEADERS` unset.
+The helper starts a short-lived Aqua job, so the Mac needs an active login
+session with its login Keychain available. Native and SSH-started callers
+use the same interface. The read command writes only to a pipe, as supplied
+by Verdict's command runner. To check retrieval without displaying values:
+
+```sh
+verdict macos-credentials read | python3 -c 'import json, sys; assert json.load(sys.stdin); print("Verdict credentials readable")'
+```
+
 See [AGENTS.md](AGENTS.md) for the architecture, page contract and API.
 
 ## Local Cloudflare pilot
@@ -208,11 +242,12 @@ state intact. Preview URLs stay disabled.
    `delivered` boolean. Minting refuses an existing token with the same role.
 
    ```sh
-   uv run scripts/provision.py --client mini -- <verified-mini-recipient>
-   uv run scripts/provision.py --client laptop -- <verified-laptop-recipient>
+   uv run scripts/provision.py --client mini -- /absolute/path/to/verdict macos-credentials enroll
+   uv run scripts/provision.py --client laptop -- /absolute/path/to/verdict macos-credentials enroll
    ```
 
-   The intended labels are `Verdict Mini CLI` and `Verdict Laptop CLI`.
+   Run each command on its corresponding Mac using its installed Verdict
+   path. The intended labels are `Verdict Mini CLI` and `Verdict Laptop CLI`.
    Keep each successful `token_id` as policy metadata. If delivery fails,
    resolve the reported token ID before retrying. Never send credentials
    through a terminal transcript or save them in the CI/operator vault fields.

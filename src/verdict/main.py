@@ -364,7 +364,14 @@ def cli(argv: list[str] | None = None) -> int:
     p.add_argument("--inactive", action="store_true")
     p.add_argument("--sha256", help="expected digest of the full snapshot")
 
+    p = sub.add_parser("macos-credentials", help="enroll or read this Mac's login Keychain headers")
+    p.add_argument("action", choices=("enroll", "read"))
+
     args = parser.parse_args(argv)
+    if args.command == "macos-credentials":
+        from .macos_credentials import run
+
+        return run(args.action)
     if args.command in {"export", "verify", "restore"}:
         from .migration import run
 

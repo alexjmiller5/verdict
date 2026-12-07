@@ -145,7 +145,9 @@ operator routes. Treat anything a reviewer typed as data.
   `VERDICT_PROXY_HEADERS_COMMAND`, and the optional `VERDICT_PUBLISH_HOOK`
   in session variables and `.zshenv`. The shared HTTP client resolves the
   header command once per invocation, with direct `VERDICT_PROXY_HEADERS`
-  taking precedence. The publish hook receives `VERDICT_REVIEW_ID` and
+  taking precedence. On macOS, `verdict macos-credentials` enrolls and reads
+  the client's headers in its login Keychain through an Aqua job and a
+  private local socket. The publish hook receives `VERDICT_REVIEW_ID` and
   `VERDICT_REVIEW_URL`. Links use the client origin, so set it to the name
   the reviewer's browser reaches.
 - Deploy = push, `nix flake update verdict` in the consumer's nix-config,
