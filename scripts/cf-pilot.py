@@ -113,13 +113,16 @@ def access_app(
         "auto_redirect_to_identity": True,
         "policies": [
             {"name": "Reviewer", "decision": "allow", "include": [{"email": {"email": reviewer}}]},
+        ],
+    }
+    if cli_tokens:
+        app["policies"].append(
             {
                 "name": "CLI",
                 "decision": "non_identity",
                 "include": [{"service_token": {"token_id": token}} for token in cli_tokens],
-            },
-        ],
-    }
+            }
+        )
     if operator:
         app["policies"].append(
             {

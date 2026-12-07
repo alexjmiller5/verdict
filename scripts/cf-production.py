@@ -45,16 +45,39 @@ def worker_domains(api, account, name):
         raise SystemExit("Verdict Worker has an alternate route or custom domain")
 
 
-def ensure_access(api, account, target, worker_id, reviewer, apply):
+def select_access_roles(tokens, target, client_token_ids=(), *, staging=False):
+    names = SERVICE_NAMES[target]
+    if (
+        target == "production"
+        and not staging
+        and (
+            len(client_token_ids) != 2
+            or len(set(client_token_ids)) != 2
+            or not all(client_token_ids)
+        )
+    ):
+        raise SystemExit("Supply the two separately enrolled production Access token IDs")
+    selected = []
+    candidates = names[-1:] if staging else names
+    for index, name in enumerate(candidates):
+        matches = [token for token in tokens if token["name"] == name]
+        if target == "production" and not staging and index < 2:
+            matches = [token for token in matches if token["id"] == client_token_ids[index]]
+        if not matches and staging:
+            continue
+        if len(matches) != 1:
+            raise SystemExit(f"Expected exactly one matching Access token named {name}")
+        selected.append(matches[0])
+    return selected
+
+
+def ensure_access(api, account, target, worker_id, reviewer, apply, client_token_ids, *, staging):
     if not reviewer:
         raise SystemExit("Resolve VERDICT_REVIEWER before inspecting or configuring Access")
     tokens = result(api.get(f"{account}/access/service_tokens", params={"per_page": 100}))
-    selected = []
-    for name in SERVICE_NAMES[target]:
-        matches = [token for token in tokens if token["name"] == name]
-        if len(matches) != 1:
-            raise SystemExit(f"Expected exactly one dedicated service token named {name}")
-        selected.append(matches[0])
+    roles = select_access_roles(tokens, target, client_token_ids, staging=staging)
+    operator = roles[-1] if roles else None
+    clients = roles[:-1]
     path = f"{account}/access/apps"
     apps = result(api.get(path))
     owned = [
@@ -73,16 +96,22 @@ def ensure_access(api, account, target, worker_id, reviewer, apply):
     spec = access_app(
         worker_id,
         reviewer,
-        [token["id"] for token in selected[:-1]],
+        [token["id"] for token in clients],
         pin[0],
         name=name,
-        operator=selected[-1]["id"],
+        operator=operator["id"] if operator else None,
     )
     if owned and (len(owned) != 1 or owned[0]["name"] != name):
         raise SystemExit("Worker already belongs to another Access application")
     if apply and not owned:
         app = result(api.post(path, json=spec))
     elif apply:
+        if staging:
+            current = result(api.get(f"{path}/{owned[0]['id']}/policies"))
+            if any(policy["name"] == "CLI" for policy in current):
+                raise SystemExit(
+                    "Production client policy already exists; refusing to stage over it"
+                )
         app = result(api.put(f"{path}/{owned[0]['id']}", json=spec))
     elif not owned:
         raise SystemExit("Worker has no Access application")
@@ -110,8 +139,8 @@ def ensure_access(api, account, target, worker_id, reviewer, apply):
     return {
         "access_app_id": app["id"],
         "audience": app["aud"],
-        "cli_client_ids": ",".join(token["client_id"] for token in selected[:-1]),
-        "operator_client_id": selected[-1]["client_id"],
+        "cli_client_ids": ",".join(token["client_id"] for token in clients),
+        "operator_client_id": operator["client_id"] if operator else None,
     }
 
 
@@ -135,10 +164,19 @@ def repository_variables(target, info):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=TARGETS)
-    parser.add_argument("action", choices=("prepare", "access", "check"))
+    parser.add_argument("action", choices=("prepare", "stage-access", "access", "check"))
     parser.add_argument("--set-ci-vars", action="store_true")
+    parser.add_argument(
+        "--mini-token-id", default=os.environ.get("VERDICT_PRODUCTION_MINI_TOKEN_ID")
+    )
+    parser.add_argument(
+        "--laptop-token-id", default=os.environ.get("VERDICT_PRODUCTION_LAPTOP_TOKEN_ID")
+    )
     args = parser.parse_args()
-    if args.set_ci_vars and args.action == "prepare":
+    staging = args.action == "stage-access"
+    if staging and args.target != "production":
+        parser.error("Only production can stage Access without enrolled CLI tokens")
+    if args.set_ci_vars and args.action in ("prepare", "stage-access"):
         parser.error("Access must be configured first")
     token = os.environ.get("CLOUDFLARE_API_TOKEN")
     if not token:
@@ -165,6 +203,8 @@ def main():
         worker_id = owned_workers(api, account)[name]
         worker_path = f"{account}/workers/scripts/{name}"
         subdomain = result(api.get(f"{worker_path}/subdomain"))
+        if staging and subdomain["enabled"]:
+            raise SystemExit("Stage production Access only while the public URL is disabled")
         if subdomain.get("previews_enabled"):
             raise SystemExit("Verdict Worker must have preview URLs disabled")
         metadata = result(api.get(f"{worker_path}/settings"))
@@ -190,7 +230,9 @@ def main():
                 args.target,
                 worker_id,
                 os.environ.get("VERDICT_REVIEWER"),
-                args.action == "access",
+                args.action in ("access", "stage-access"),
+                (args.mini_token_id, args.laptop_token_id),
+                staging=staging,
             )
             team = result(api.get(f"{account}/access/organizations"))
             info["issuer"] = "https://" + team["auth_domain"]

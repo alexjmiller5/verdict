@@ -171,27 +171,56 @@ state intact. Preview URLs stay disabled.
    `just cloud rehearsal prepare` and `just cloud production prepare`.
    Each Worker starts with a rejecting placeholder and a disabled public URL.
 2. Run project bootstrap for the scoped CI deployment token and the operator
-   and rehearsal Access credentials. Enroll the production clients separately.
-   For each client, run `uv run scripts/provision.py --client mini` or
-   `--client laptop` with stdout piped directly into that client's secure
-   credential sink. Minting refuses an existing token with the same role.
-3. With `VERDICT_REVIEWER` resolved from the verified reviewer identity and
+   and rehearsal Access credentials. With the verified reviewer in
+   `VERDICT_REVIEWER`, run `just cloud production stage-access` to attach
+   Access while the production URL is disabled. It admits the named reviewer
+   and adds the migration operator when that role exists.
+3. Verify each client's native credential recipient in the context that
+   will use it, then independently mint its token. The command starts the
+   recipient and sends the Access credential JSON only to its stdin. The
+   recipient must read it in memory, store it securely, and return success.
+   Its stdout and stderr are discarded. The command prints just the intended
+   label, the policy's token ID and the recipient's exit status as a
+   `delivered` boolean. Minting refuses an existing token with the same role.
+
+   ```sh
+   uv run scripts/provision.py --client mini -- <verified-mini-recipient>
+   uv run scripts/provision.py --client laptop -- <verified-laptop-recipient>
+   ```
+
+   The intended labels are `Verdict Mini CLI` and `Verdict Laptop CLI`.
+   Keep each successful `token_id` as policy metadata. If delivery fails,
+   resolve the reported token ID before retrying. Never send credentials
+   through a terminal transcript or save them in the CI/operator vault fields.
+4. With `VERDICT_REVIEWER` resolved from the verified reviewer identity and
    `CLOUDFLARE_API_TOKEN` set to the provisioning credential, run
    `uv run scripts/cf-production.py rehearsal access --set-ci-vars`.
    Compare the protected Worker and token roles, set
    `gh variable set VERDICT_REHEARSAL_ENABLED --body true`, and dispatch
    `gh workflow run deploy-cloud.yml -f target=rehearsal`. Verify the workflow
    result and `just cloud rehearsal check` before testing the live rehearsal.
-4. With the rehearsal credentials in `VERDICT_OPERATOR_HEADERS` and
+5. With the rehearsal credentials in `VERDICT_OPERATOR_HEADERS` and
    `VERDICT_PROXY_HEADERS`, run
    `uv run scripts/cloud-production-smoke.py --rehearsal-origin "$rehearsal_origin"`.
    This exercises the real D1 and R2 bindings with synthetic data and
    checks responses lost after file, row and finish commits. The rehearsal
    starts empty and ends fenced with its synthetic checkpoint. The runner
    refuses origins outside the dedicated rehearsal Worker.
-5. After the rehearsal passes, repeat Access configuration and deployment
-   for `production` using `VERDICT_PRODUCTION_ENABLED`. Run
-   `just cloud production check` and confirm the Access operator reports
+6. After the rehearsal passes and both clients are enrolled, configure
+   Access using the recorded policy IDs, then deploy with
+   `VERDICT_PRODUCTION_ENABLED` set. The two ID environment variables can
+   also be supplied as `--mini-token-id` and `--laptop-token-id`.
+
+   ```sh
+   export VERDICT_PRODUCTION_MINI_TOKEN_ID="$mini_token_id"
+   export VERDICT_PRODUCTION_LAPTOP_TOKEN_ID="$laptop_token_id"
+   uv run scripts/cf-production.py production access --set-ci-vars
+   gh variable set VERDICT_PRODUCTION_ENABLED --body true
+   gh workflow run deploy-cloud.yml -f target=production
+   just cloud production check
+   ```
+
+   Verify the deployment and confirm the Access operator reports
    `mode=empty`, `count=0`, `lastNumber=0`. Both clients must be denied the
    operator endpoints. Check anonymous denial on the Worker origin before any
    source transfer. The app validates the Access assertion and role.
