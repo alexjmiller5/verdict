@@ -170,8 +170,9 @@ def exercise(root, env, anonymous, operator, client, reviewer=None):
         .json()
     )
     assert created["number"] == source["lastNumber"] + 1
+    feed_client = reviewer if reviewer is not None else client
     new_reviews = (
-        reviewer.get("/api/reviews", params={"after": source["lastNumber"]})
+        feed_client.get("/api/reviews", params={"after": source["lastNumber"]})
         .raise_for_status()
         .json()["reviews"]
     )
