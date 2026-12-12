@@ -21,6 +21,7 @@ import base64
 import html
 import json
 import mimetypes
+import re
 import sys
 from html.parser import HTMLParser
 from http import HTTPStatus
@@ -118,7 +119,7 @@ def decode_files(data: dict) -> dict[str, bytes]:
 
 def index_page(reviews: list[dict]) -> bytes:
     rows = "".join(
-        f'<li data-review="{r["id"]}" data-status="{r["status"]}" class="{"vd-finished" if r["status"] != "open" else "vd-open"}">'
+        f'<li data-review="{r["id"]}" data-status="{r["status"]}" data-number="{r["number"]}" class="{"vd-finished" if r["status"] != "open" else "vd-open"}">'
         f'<a href="/r/{r["id"]}/">#{r["number"]} {html.escape(r["title"])}</a>'
         f" <small>{r['status']} · {r['created'][:10]}</small> "
         f'<button type="button" data-action="{"reopen" if r["status"] == "closed" else "close"}" '
@@ -187,7 +188,10 @@ def make_server(store: Store, host: str, port: int) -> ThreadingHTTPServer:
             if parts[1] == "r" and len(parts) >= 3:
                 return self.page(parts[2], "/".join(parts[3:]))
             if url.path == "/api/reviews":
-                return self.send_json(200, {"reviews": store.list()})
+                after = parse_qs(url.query).get("after", ["0"])[0]
+                if not re.fullmatch(r"[0-9]{1,16}", after) or int(after) >= 2**53:
+                    return self.error(400, "invalid review number")
+                return self.send_json(200, {"reviews": store.list(after=int(after))})
             if parts[1:3] == ["api", "reviews"] and len(parts) == 4:
                 return self.state(parts[3], parse_qs(url.query))
             self.error(404, "not found")

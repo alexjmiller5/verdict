@@ -1356,6 +1356,81 @@ def test_index_offers_list_and_open_review_feed(server):
     assert "Feed &lt;first&gt;" in page
 
 
+def test_review_summaries_can_start_after_a_review_number(server):
+    base, store = server
+    earlier = publish(base)
+    later = publish(base)
+    store.update(later["id"], {"status": "done"})
+    reviews = httpx.get(f"{base}/api/reviews", params={"after": earlier["number"]}).json()[
+        "reviews"
+    ]
+    assert [(review["id"], review["status"]) for review in reviews] == [(later["id"], "done")]
+
+
+LIVE_FEED_DRIVER = rb"""<html><body><iframe src="/feed" width="1366" height="900"></iframe><script>
+const original = window.fetch;
+window.fetch = (url, options) => original(String(url).replace(/wait=\d+/, "wait=0"), options);
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+(async () => {
+  const outer = document.querySelector("iframe");
+  if (!outer.contentDocument?.querySelector("#vd-feed")) {
+    await new Promise(resolve => outer.addEventListener("load", resolve, {once: true}));
+  }
+  const doc = outer.contentDocument;
+  const feed = doc.querySelector("#vd-feed");
+  const posts = () => [...feed.querySelectorAll(".vd-feed-post")];
+  const until = async check => {
+    for (let i = 0; i < 130 && !check(); i++) await pause(50);
+    return !!check();
+  };
+  const publish = async title => (await fetch("/api/reviews", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({title, files: {"index.html": btoa("<h1>New review</h1>")}})
+  })).json();
+  const first = await publish("First <live> review");
+  if (!await until(() => posts().length === 1)) {
+    document.body.dataset.result = JSON.stringify({firstAppeared: false});
+    return;
+  }
+  const post = posts()[0], frame = post.querySelector("iframe");
+  const emptyCleared = feed.querySelector(".vd-feed-empty").hidden
+    && !feed.querySelector("[data-feed-fold=expand]").disabled;
+  post.querySelector(".vd-post-toggle").click();
+  await until(() => frame.verdictControls?.querySelector(".vd-general"));
+  const draft = frame.verdictControls.querySelector(".vd-general");
+  draft.focus();
+  draft.value = "Draft while reviews arrive";
+  draft.dispatchEvent(new Event("input"));
+  const second = await publish("Second live review");
+  const appeared = await until(() => posts().length === 2);
+  await pause(5200);
+  document.body.dataset.result = JSON.stringify({
+    firstAppeared: true, emptyCleared, appeared, sameDocument: outer.contentDocument === doc,
+    ids: posts().map(post => post.dataset.review), expectedIds: [first.id, second.id],
+    titles: posts().map(post => post.querySelector("h2 a").textContent),
+    draftPreserved: posts()[0] === post && frame === post.querySelector("iframe")
+      && doc.activeElement === draft && draft.value === "Draft while reviews arrive",
+    collapsed: posts().map(post => post.querySelector("iframe").hidden),
+    listed: !!doc.querySelector(`#vd-list [data-review="${second.id}"]`)
+  });
+})();
+</script></body></html>"""
+
+
+@pytest.mark.skipif(not CHROME, reason="Chrome not installed")
+def test_open_feed_shows_new_reviews_in_place(server, tmp_path):
+    base, store = server
+    driver = publish(base, files={"index.html": LIVE_FEED_DRIVER})
+    store.update(driver["id"], {"status": "done"})
+    result = browser_result(driver["url"], tmp_path, 24000)
+    assert result["firstAppeared"]
+    assert result["emptyCleared"] and result["appeared"] and result["sameDocument"]
+    assert result["ids"] == result["expectedIds"]
+    assert result["titles"][0].endswith("First <live> review")
+    assert result["draftPreserved"] and result["listed"]
+    assert result["collapsed"] == [False, True]
+
+
 FEED_DRIVER = rb"""<html><body><iframe src="BASE/list" style="width:1366px;height:900px"></iframe><script>
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1633,7 +1708,7 @@ BULK_FEED_DRIVER = rb"""<html><body><iframe src="BASE/list" style="width:WIDTHpx
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
+ const outer=document.querySelector('iframe');if(!outer.contentDocument?.querySelector('.vd-feed-actions'))await new Promise(r=>outer.addEventListener('load',r,{once:true}));
  const d=outer.contentDocument,w=outer.contentWindow,feed=d.querySelector('#vd-feed'),toolbar=feed.querySelector('.vd-feed-actions');
  if(!toolbar){document.body.dataset.result=JSON.stringify({controls:false});return;}
  const hiddenInList=toolbar.getBoundingClientRect().height===0;d.querySelector('[data-view=feed]').click();

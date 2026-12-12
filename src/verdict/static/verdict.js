@@ -139,76 +139,120 @@
       feed.querySelector(".vd-feed-empty").hidden = hasPosts;
       bulk.querySelectorAll("button").forEach((button) => { button.disabled = !hasPosts; });
     };
+    const mountPost = (row) => {
+      if (feed.querySelector(`[data-review="${row.dataset.review}"]`)) return;
+      const link = row.querySelector("a");
+      const post = el("article", { class: "vd-feed-post", "data-review": row.dataset.review });
+      const frame = el("iframe", { class: "vd-feed-frame", src: link.getAttribute("href"), title: link.textContent, hidden: "" });
+      const title = el("a", { href: link.getAttribute("href"), target: "_blank", rel: "noopener" }, link.textContent);
+      const fold = el("button", { type: "button", class: "vd-post-toggle", "aria-label": `Expand ${link.textContent}`, "aria-expanded": "false", "aria-controls": `vd-post-${row.dataset.review}`,
+        onclick: () => {
+          const scroll = scrollY;
+          if (!frame.hidden) {
+            feed.style.paddingBottom = `${parseFloat(feed.style.paddingBottom || 0) + frame.getBoundingClientRect().height}px`;
+          }
+          frame.hidden = !frame.hidden;
+          const padding = parseFloat(feed.style.paddingBottom || 0);
+          const naturalHeight = document.documentElement.scrollHeight - padding;
+          feed.style.paddingBottom = `${Math.max(0, scroll + innerHeight - naturalHeight)}px`;
+          // Hiding the frame can clamp scroll before the final padding is applied.
+          if (scrollY !== scroll) scrollTo(0, scroll);
+          fold.setAttribute("aria-expanded", String(!frame.hidden));
+          fold.textContent = frame.hidden ? "Expand" : "Collapse";
+          fold.setAttribute("aria-label", `${frame.hidden ? "Expand" : "Collapse"} ${link.textContent}`);
+          if (!frame.hidden && !activePost) activate(post);
+        }
+      }, "Expand");
+      frame.id = `vd-post-${row.dataset.review}`;
+      post.append(el("h2", {}, title, fold), frame);
+      frame.addEventListener("verdict:controls", () => {
+        frame.verdictSetWidth?.(index.classList.contains("vd-full-width"));
+        if (!frame.hidden && (!activePost || activePost === post)) activate(post);
+      });
+      frame.addEventListener("verdict:controls-change", syncRail);
+      frame.addEventListener("verdict:width", (event) => applyWidth(event.detail.wide));
+      frame.addEventListener("load", () => {
+        const body = frame.contentDocument?.body;
+        if (!body) return;
+        frame.contentWindow.addEventListener("wheel", clearFoldSpace, { passive: true });
+        frame.contentWindow.addEventListener("touchmove", clearFoldSpace, { passive: true });
+        frame.contentDocument.addEventListener("focusin", (e) => { feedFocus = e.target; activate(post); });
+        frame.contentDocument.addEventListener("pointerdown", () => activate(post));
+        const resize = () => {
+          const height = Math.ceil(body.getBoundingClientRect().height);
+          // Hidden frames report zero; retain their reading height until shown again.
+          if (height > 0) frame.style.height = `${height}px`;
+        };
+        const observer = new ResizeObserver(resize);
+        observer.observe(body);
+        frame.addEventListener("load", () => observer.disconnect(), { once: true });
+        resize();
+      });
+      frame.addEventListener("verdict:completed", (event) => {
+        const wasActive = post === activePost;
+        if (wasActive) activate(null);
+        post.remove();
+        jump.querySelector(`option[value="${row.dataset.review}"]`)?.remove();
+        visiblePost();
+        row.dataset.status = event.detail.status;
+        row.classList.add("vd-finished");
+        row.querySelector("small").textContent = event.detail.status;
+        const button = row.querySelector("button");
+        button.dataset.action = event.detail.status === "closed" ? "reopen" : "close";
+        button.textContent = event.detail.status === "closed" ? "Reopen" : "Close";
+        button.setAttribute("aria-label", `${button.textContent} review`);
+        emptyFeed();
+        if (wasActive) (feed.querySelector(".vd-feed-post h2 a") || index.querySelector('[data-view="feed"]')).focus();
+      });
+      feed.append(post);
+      jump.append(el("option", { value: row.dataset.review }, link.textContent));
+    };
+    let latestNumber = 0;
+    for (const row of list.querySelectorAll("[data-number]")) {
+      latestNumber = Math.max(latestNumber, Number(row.dataset.number));
+    }
+    let refreshTimer, refreshing = false;
+    const refreshFeed = async () => {
+      clearTimeout(refreshTimer);
+      if (document.hidden || feed.hidden || refreshing) return;
+      refreshing = true;
+      try {
+        const response = await fetch(`/api/reviews?after=${latestNumber}`);
+        if (!response.ok || feed.hidden || document.hidden) return;
+        const { reviews } = await response.json();
+        if (feed.hidden || document.hidden || !reviews.length) return;
+        for (const { id, title, status, created, number } of reviews.reverse()) {
+          const action = status === "closed" ? "Reopen" : "Close";
+          const row = el("li", {
+            "data-review": id, "data-status": status, class: status === "open" ? "vd-open" : "vd-finished",
+          }, el("a", { href: `/r/${id}/` }, `#${number} ${title}`),
+          " ", el("small", {}, `${status} · ${created.slice(0, 10)}`), " ",
+          el("button", {
+            type: "button", "data-action": action.toLowerCase(), "aria-label": `${action} review #${number}`,
+          }, action));
+          list.querySelector("li:not([data-review])")?.remove();
+          if (status === "open") {
+            list.insertBefore(row, list.querySelector("li[data-status]:not([data-status=open])"));
+            mountPost(row);
+          } else {
+            list.append(row);
+          }
+          latestNumber = Math.max(latestNumber, number);
+        }
+        emptyFeed();
+      } catch {
+        // Keep the current feed visible through a failed refresh and retry on the next check.
+      } finally {
+        refreshing = false;
+        if (!document.hidden && !feed.hidden) refreshTimer = setTimeout(refreshFeed, 5000);
+      }
+    };
+    document.addEventListener("visibilitychange", refreshFeed);
     const setView = (view) => {
       const showFeed = view === "feed";
       if (showFeed) {
         feedReady = true;
-        list.querySelectorAll('[data-status="open"]').forEach((row) => {
-          if (feed.querySelector(`[data-review="${row.dataset.review}"]`)) return;
-          const link = row.querySelector("a");
-          const post = el("article", { class: "vd-feed-post", "data-review": row.dataset.review });
-          const frame = el("iframe", { class: "vd-feed-frame", src: link.getAttribute("href"), title: link.textContent, hidden: "" });
-          const title = el("a", { href: link.getAttribute("href"), target: "_blank", rel: "noopener" }, link.textContent);
-          const fold = el("button", { type: "button", class: "vd-post-toggle", "aria-label": `Expand ${link.textContent}`, "aria-expanded": "false", "aria-controls": `vd-post-${row.dataset.review}`,
-            onclick: () => {
-              const scroll = scrollY;
-              if (!frame.hidden) {
-                feed.style.paddingBottom = `${parseFloat(feed.style.paddingBottom || 0) + frame.getBoundingClientRect().height}px`;
-              }
-              frame.hidden = !frame.hidden;
-              const padding = parseFloat(feed.style.paddingBottom || 0);
-              const naturalHeight = document.documentElement.scrollHeight - padding;
-              feed.style.paddingBottom = `${Math.max(0, scroll + innerHeight - naturalHeight)}px`;
-              fold.setAttribute("aria-expanded", String(!frame.hidden));
-              fold.textContent = frame.hidden ? "Expand" : "Collapse";
-              fold.setAttribute("aria-label", `${frame.hidden ? "Expand" : "Collapse"} ${link.textContent}`);
-              if (!frame.hidden && !activePost) activate(post);
-            }
-          }, "Expand");
-          frame.id = `vd-post-${row.dataset.review}`;
-          post.append(el("h2", {}, title, fold), frame);
-          frame.addEventListener("verdict:controls", () => {
-            frame.verdictSetWidth?.(index.classList.contains("vd-full-width"));
-            if (!frame.hidden && (!activePost || activePost === post)) activate(post);
-          });
-          frame.addEventListener("verdict:controls-change", syncRail);
-          frame.addEventListener("verdict:width", (event) => applyWidth(event.detail.wide));
-          frame.addEventListener("load", () => {
-            const body = frame.contentDocument?.body;
-            if (!body) return;
-            frame.contentWindow.addEventListener("wheel", clearFoldSpace, { passive: true });
-            frame.contentWindow.addEventListener("touchmove", clearFoldSpace, { passive: true });
-            frame.contentDocument.addEventListener("focusin", (e) => { feedFocus = e.target; activate(post); });
-            frame.contentDocument.addEventListener("pointerdown", () => activate(post));
-            const resize = () => {
-              const height = Math.ceil(body.getBoundingClientRect().height);
-              // Hidden frames report zero; retain their reading height until shown again.
-              if (height > 0) frame.style.height = `${height}px`;
-            };
-            const observer = new ResizeObserver(resize);
-            observer.observe(body);
-            frame.addEventListener("load", () => observer.disconnect(), { once: true });
-            resize();
-          });
-          frame.addEventListener("verdict:completed", (event) => {
-            const wasActive = post === activePost;
-            if (wasActive) activate(null);
-            post.remove();
-            jump.querySelector(`option[value="${row.dataset.review}"]`)?.remove();
-            visiblePost();
-            row.dataset.status = event.detail.status;
-            row.classList.add("vd-finished");
-            row.querySelector("small").textContent = event.detail.status;
-            const button = row.querySelector("button");
-            button.dataset.action = event.detail.status === "closed" ? "reopen" : "close";
-            button.textContent = event.detail.status === "closed" ? "Reopen" : "Close";
-            button.setAttribute("aria-label", `${button.textContent} review`);
-            emptyFeed();
-            if (wasActive) (feed.querySelector(".vd-feed-post h2 a") || index.querySelector('[data-view="feed"]')).focus();
-          });
-          feed.append(post);
-          jump.append(el("option", { value: row.dataset.review }, link.textContent));
-        });
+        list.querySelectorAll('[data-status="open"]').forEach(mountPost);
       }
       clearFoldSpace();
       list.hidden = showFeed; feed.hidden = !showFeed;
@@ -219,6 +263,7 @@
       index.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
       emptyFeed();
       if (showFeed && feedFocus?.isConnected) feedFocus.focus();
+      refreshFeed();
     };
     index.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
       const view = button.dataset.view;
@@ -228,41 +273,41 @@
     const routeView = () => setView(location.pathname === "/list" ? "list" : "feed");
     addEventListener("popstate", routeView);
     routeView();
-    document.querySelectorAll(".vd-index [data-action]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const row = button.closest("[data-review]");
-        const action = button.dataset.action;
-        const verb = action === "close" ? "Close" : "Reopen";
-        confirmDialog(`${verb} ${row.querySelector("a").textContent}?`,
-          [el("div", {}, action === "close"
-            ? "It stays in this list and can be reopened. Answers and notes are kept."
-            : "The review becomes open again. Existing answers and notes are kept.")],
-          `${verb} review`, async () => {
-            button.disabled = true;
-            row.querySelector(".vd-index-error")?.remove();
-            try {
-              const post = feed.querySelector(`[data-review="${row.dataset.review}"]`);
-              const frame = post?.querySelector("iframe");
-              if (frame && action === "close") await frame.verdictClose();
-              else {
-                const r = await fetch(`/api/reviews/${row.dataset.review}/${action}`, { method: "POST" });
-                if (!r.ok) throw new Error(`request failed: ${r.status}`);
-              }
-              if (!feedReady) return location.reload();
-              row.dataset.status = action === "close" ? "closed" : "open";
-              row.classList.toggle("vd-finished", action === "close");
-              row.querySelector("small").textContent = row.dataset.status;
-              button.dataset.action = action === "close" ? "reopen" : "close";
-              button.textContent = action === "close" ? "Reopen" : "Close";
-              button.setAttribute("aria-label", `${button.textContent} review`);
-              button.disabled = false;
-              post?.remove(); emptyFeed();
-            } catch {
-              button.disabled = false;
-              row.append(el("div", { class: "vd-index-error", role: "alert" }, `Could not ${action} this review. Try again.`));
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button) return;
+      const row = button.closest("[data-review]");
+      const action = button.dataset.action;
+      const verb = action === "close" ? "Close" : "Reopen";
+      confirmDialog(`${verb} ${row.querySelector("a").textContent}?`,
+        [el("div", {}, action === "close"
+          ? "It stays in this list and can be reopened. Answers and notes are kept."
+          : "The review becomes open again. Existing answers and notes are kept.")],
+        `${verb} review`, async () => {
+          button.disabled = true;
+          row.querySelector(".vd-index-error")?.remove();
+          try {
+            const post = feed.querySelector(`[data-review="${row.dataset.review}"]`);
+            const frame = post?.querySelector("iframe");
+            if (frame && action === "close") await frame.verdictClose();
+            else {
+              const r = await fetch(`/api/reviews/${row.dataset.review}/${action}`, { method: "POST" });
+              if (!r.ok) throw new Error(`request failed: ${r.status}`);
             }
-          });
-      });
+            if (!feedReady) return location.reload();
+            row.dataset.status = action === "close" ? "closed" : "open";
+            row.classList.toggle("vd-finished", action === "close");
+            row.querySelector("small").textContent = row.dataset.status;
+            button.dataset.action = action === "close" ? "reopen" : "close";
+            button.textContent = action === "close" ? "Reopen" : "Close";
+            button.setAttribute("aria-label", `${button.textContent} review`);
+            button.disabled = false;
+            post?.remove(); emptyFeed();
+          } catch {
+            button.disabled = false;
+            row.append(el("div", { class: "vd-index-error", role: "alert" }, `Could not ${action} this review. Try again.`));
+          }
+        });
     });
   };
 

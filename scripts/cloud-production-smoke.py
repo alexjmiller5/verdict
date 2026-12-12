@@ -170,6 +170,12 @@ def exercise(root, env, anonymous, operator, client, reviewer=None):
         .json()
     )
     assert created["number"] == source["lastNumber"] + 1
+    new_reviews = (
+        reviewer.get("/api/reviews", params={"after": source["lastNumber"]})
+        .raise_for_status()
+        .json()["reviews"]
+    )
+    assert [review["id"] for review in new_reviews] == [created["id"]]
     assert operator.get(ROUTE + "/rows").status_code == 409
     call(operator, "POST", "/fence")
     assert client.post("/api/reviews", json={}).status_code == 503

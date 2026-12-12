@@ -116,7 +116,7 @@ GET  /, /feed                  open review feed
 GET  /list                     all reviews, open oldest first, finished last
 GET  /r/<id>/[file]            the page (+ injected client) and its files
 POST /api/reviews              {title, task, files:{name: base64}} -> {id, url, number}
-GET  /api/reviews              list (summaries)
+GET  /api/reviews[?after=N]     summaries, optionally limited to review numbers above N
 GET  /api/reviews/<id>?wait=30&version=N   state; long-polls until version changes
 PUT  /api/reviews/<id>/state   merge {answers, comments, general, status: open|done}
 PUT  /api/reviews/<id>/files   {title?, files:{name: base64}} -> {id, url, reopened}
@@ -248,9 +248,11 @@ Frame sizing ignores zero-height measurements while hidden, retaining the prior
 reading height so expanding a folded post cannot clamp the viewport.
 Frames remain mounted when switching views; returning to Feed restores the last
 focused field. A post disappears only after acknowledged completion;
-pending/rejected saves keep it editable. Feed frames use short periodic state
-reads instead of holding many HTTP/1.1 long-poll connections. Standalone reviews
-retain the right dock and reserved reading column.
+pending/rejected saves keep it editable. While visible, Feed checks for newly
+published reviews every five seconds and adds them collapsed in place, preserving
+existing frames, focus and drafts. Feed frames use short periodic state reads
+instead of holding many HTTP/1.1 long-poll connections. Standalone reviews retain
+the right dock and reserved reading column.
 
 Once Feed has mounted reviews, List Close/Reopen updates only its row and the
 associated post. Closing a mounted review first disables that review's controls

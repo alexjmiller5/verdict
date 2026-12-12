@@ -113,9 +113,11 @@ class Store:
             state = self.states.get(rid)
             return self._public(state) if state else None
 
-    def list(self) -> list[dict]:
+    def list(self, *, after: int = 0) -> list[dict]:
         with self.cond:
-            summaries = [self._public(s, summary=True) for s in self.states.values()]
+            summaries = [
+                self._public(s, summary=True) for s in self.states.values() if s["number"] > after
+            ]
         return sorted(summaries, key=lambda s: s["created"], reverse=True)
 
     def update(self, rid: str, patch: dict) -> dict:

@@ -154,8 +154,10 @@ function reopen(state) {
   bump(state);
 }
 
-async function summaries(env) {
-  const { results } = await env.REVIEWS.prepare("SELECT number,state FROM reviews ORDER BY number DESC").all();
+async function summaries(env, after = 0) {
+  const { results } = await env.REVIEWS.prepare(
+    "SELECT number,state FROM reviews WHERE number > ? ORDER BY number DESC"
+  ).bind(after).all();
   return results.map(row => {
     const { answers, comments, general, ...summary } = publicState(row);
     return { ...summary, items: Object.keys(answers).length, comment_count: comments.length };
@@ -184,7 +186,7 @@ function indexPage(reviews) {
     || a.created.localeCompare(b.created) || a.number - b.number
   ).map(({ id, number, title, status, created }) => {
     const action = status === "closed" ? "Reopen" : "Close";
-    return `<li data-review="${id}" data-status="${status}" class="${status === "open" ? "vd-open" : "vd-finished"}">`
+    return `<li data-review="${id}" data-status="${status}" data-number="${number}" class="${status === "open" ? "vd-open" : "vd-finished"}">`
       + `<a href="/r/${id}/">#${number} ${escapeHtml(title)}</a> <small>${status} · ${created.slice(0, 10)}</small> `
       + `<button type="button" data-action="${action.toLowerCase()}" aria-label="${action} review #${number}">${action}</button></li>`;
   }).join("");
@@ -274,7 +276,12 @@ async function route(request, env) {
   const path = url.pathname;
   if (method === "GET" && ["/", "/feed", "/list"].includes(path)) return indexPage(await summaries(env));
   if (path === "/api/reviews") {
-    if (method === "GET") return json({ reviews: await summaries(env) });
+    if (method === "GET") {
+      const cursor = url.searchParams.getAll("after").find(Boolean) ?? "0";
+      const after = Number(cursor);
+      if (!/^[0-9]{1,16}$/.test(cursor) || !Number.isSafeInteger(after)) return error("invalid review number", 400);
+      return json({ reviews: await summaries(env, after) });
+    }
     if (method === "POST") return createReview(request, env, url);
   }
   if (path === "/api/gc" && method === "POST") {
