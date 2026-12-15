@@ -25,7 +25,7 @@ SERVICE_NAMES = {
 
 
 def owned_workers(api, account):
-    workers = result(api.get(f"{account}/workers/workers"))
+    workers = PILOT["list_workers"](api, account)
     return {worker["name"]: worker["id"] for worker in workers}
 
 
@@ -89,15 +89,12 @@ def ensure_access(api, account, target, worker_id, reviewer, apply, client_token
         )
     ]
     idps = result(api.get(f"{account}/access/identity_providers"))
-    pin = [entry["id"] for entry in idps if entry["type"] == "cloudflare"]
-    if len(pin) != 1:
-        raise SystemExit("Expected a single existing Cloudflare identity provider")
     name = {"production": "Verdict", "rehearsal": "Verdict Rehearsal"}[target]
     spec = access_app(
         worker_id,
         reviewer,
         [token["id"] for token in clients],
-        pin[0],
+        idps,
         name=name,
         operator=operator["id"] if operator else None,
     )
@@ -123,7 +120,9 @@ def ensure_access(api, account, target, worker_id, reviewer, apply, client_token
     if (
         actual["aud"] != app["aud"]
         or actual.get("destinations") != spec["destinations"]
-        or actual.get("allowed_idps") != spec["allowed_idps"]
+        or set(actual.get("allowed_idps") or []) != set(spec["allowed_idps"])
+        or actual.get("session_duration") != spec["session_duration"]
+        or actual.get("auto_redirect_to_identity") is not spec["auto_redirect_to_identity"]
         or len(policies) != len(expected)
         or any(
             p["name"] not in expected

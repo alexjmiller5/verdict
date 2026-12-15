@@ -99,18 +99,22 @@ def provision(api, account, apply, name=NAME, *, schema_files=("schema.sql",)):
     return database["uuid"]
 
 
-def access_app(
-    worker_id, reviewer, service_token_id, identity_provider, *, name="Verdict Pilot", operator=None
-):
+def access_app(worker_id, reviewer, service_token_id, idps, *, name="Verdict Pilot", operator=None):
+    provider_ids = []
+    for kind in ("cloudflare", "onetimepin"):
+        matches = [entry["id"] for entry in idps if entry["type"] == kind]
+        if len(matches) != 1:
+            raise SystemExit(f"Expected one {kind} identity provider; found {len(matches)}")
+        provider_ids.append(matches[0])
     cli_tokens = [service_token_id] if isinstance(service_token_id, str) else service_token_id
     app = {
         "name": name,
         "type": "self_hosted",
         "destinations": [{"type": "worker", "worker_id": worker_id}],
-        "session_duration": "24h",
+        "session_duration": "730h",
         "app_launcher_visible": False,
-        "allowed_idps": [identity_provider],
-        "auto_redirect_to_identity": True,
+        "allowed_idps": provider_ids,
+        "auto_redirect_to_identity": False,
         "policies": [
             {"name": "Reviewer", "decision": "allow", "include": [{"email": {"email": reviewer}}]},
         ],
@@ -134,10 +138,25 @@ def access_app(
     return app
 
 
+def list_workers(api, account):
+    workers = []
+    page = 1
+    while True:
+        response = api.get(f"{account}/workers/workers", params={"page": page})
+        batch = result(response)
+        workers.extend(batch)
+        info = response.json()["result_info"]
+        if len(workers) >= info["total_count"]:
+            return workers
+        if not batch or info["page"] != page:
+            raise SystemExit("Incomplete Cloudflare Worker listing")
+        page += 1
+
+
 def configure_access(api, account, reviewer, service_token_id):
     if not reviewer:
         raise SystemExit("Resolve VERDICT_PILOT_REVIEWER before configuring Access")
-    workers = result(api.get(f"{account}/workers/workers"))
+    workers = list_workers(api, account)
     pilot = [worker for worker in workers if worker["name"] == NAME]
     if len(pilot) != 1:
         raise SystemExit("Could not identify one dedicated pilot Worker")
@@ -157,10 +176,7 @@ def configure_access(api, account, reviewer, service_token_id):
         )
     ]
     idps = result(api.get(f"{account}/access/identity_providers"))
-    cloudflare = [entry["id"] for entry in idps if entry["type"] == "cloudflare"]
-    if len(cloudflare) != 1:
-        raise SystemExit("Expected a single existing Cloudflare identity provider")
-    desired = access_app(worker_id, reviewer, service_token_id, cloudflare[0])
+    desired = access_app(worker_id, reviewer, service_token_id, idps)
     if owned:
         if len(owned) != 1 or owned[0]["name"] != desired["name"]:
             raise SystemExit("The pilot Worker already has another Access app")

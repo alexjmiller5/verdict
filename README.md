@@ -164,7 +164,12 @@ Verdict vault. The deployment requires `VERDICT_PILOT_D1_ID` as a
 repository variable. Keep `VERDICT_PILOT_ENABLED` unset until the Worker-level
 Access policy is installed. With the reviewer resolved in the environment,
 `scripts/cf-pilot.py --access <service-token-id>` configures that policy for
-the dedicated CLI credential. Activation also needs
+the dedicated CLI credential. Pilot, rehearsal and production all require
+one Cloudflare account provider and one email one-time PIN provider. The
+named reviewer can choose either method, with automatic redirect disabled
+and a 730-hour app session. CLI and operator roles use service tokens.
+
+Pilot activation also needs
 `VERDICT_PILOT_ACCESS_AUDIENCE`, `VERDICT_PILOT_ACCESS_ISSUER`, and
 `VERDICT_PILOT_CLI_CLIENT_ID`. Preview URLs
 stay disabled. Use `VERDICT_PROXY_HEADERS` for optional JSON HTTP headers on

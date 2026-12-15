@@ -9,11 +9,26 @@ import pytest
 PILOT = Path(__file__).resolve().parents[1] / "scripts" / "cf-pilot.py"
 
 
+IDPS = [
+    {"type": "onetimepin", "id": "pin"},
+    {"type": "other", "id": "unused"},
+    {"type": "cloudflare", "id": "account"},
+]
+
+
+@pytest.mark.parametrize("providers", [IDPS[1:], IDPS[:2], IDPS + IDPS[:1], IDPS + IDPS[-1:]])
+def test_access_requires_exactly_one_of_each_browser_provider(providers):
+    with pytest.raises(SystemExit, match="identity provider"):
+        runpy.run_path(str(PILOT))["access_app"]("worker", "reviewer", "cli", providers)
+
+
 def test_access_policy_is_restricted_to_one_worker_reviewer_and_cli():
     policy = runpy.run_path(str(PILOT))["access_app"](
-        "worker-id", "reader@example.test", "token-id", "idp-id"
+        "worker-id", "reader@example.test", "token-id", IDPS
     )
-    assert policy["allowed_idps"] == ["idp-id"]
+    assert policy["allowed_idps"] == ["account", "pin"]
+    assert policy["session_duration"] == "730h"
+    assert policy["auto_redirect_to_identity"] is False
     assert policy["destinations"] == [{"type": "worker", "worker_id": "worker-id"}]
     assert [(p["decision"], p["include"]) for p in policy["policies"]] == [
         ("allow", [{"email": {"email": "reader@example.test"}}]),
@@ -62,7 +77,7 @@ def test_client_enrollment_only_reports_policy_id_and_feeds_secret_on_stdin(monk
 
 def test_staged_access_omits_the_cli_policy():
     policy = runpy.run_path(str(PILOT))["access_app"](
-        "worker-id", "reader@example.test", [], "idp-id", operator="operator-id"
+        "worker-id", "reader@example.test", [], IDPS, operator="operator-id"
     )
     assert [entry["name"] for entry in policy["policies"]] == ["Reviewer", "Operator"]
 
@@ -82,3 +97,72 @@ def test_production_access_selects_the_captured_id_for_each_named_client():
 
     with pytest.raises(SystemExit, match="Verdict Mini CLI"):
         select(tokens, "production", ("l", "m"))
+
+
+@pytest.mark.parametrize("target", ["production", "rehearsal"])
+def test_access_readback_checks_browser_settings_in_any_provider_order(target, monkeypatch):
+    production = runpy.run_path(str(PILOT.with_name("cf-production.py")))
+    ensure = production["ensure_access"]
+    monkeypatch.setitem(ensure.__globals__, "result", lambda value: value)
+    tokens = [
+        {"name": name, "id": str(i), "client_id": str(i)}
+        for i, name in enumerate(production["SERVICE_NAMES"][target])
+    ]
+    name = "Verdict" if target == "production" else "Verdict Rehearsal"
+    app = production["access_app"](
+        "worker",
+        "reviewer",
+        [t["id"] for t in tokens[:-1]],
+        IDPS,
+        name=name,
+        operator=tokens[-1]["id"],
+    )
+    app.update(id="app", aud="aud", allowed_idps=["pin", "account"])
+
+    class API:
+        def get(self, path, **kwargs):
+            return {
+                "service_tokens": tokens,
+                "identity_providers": IDPS,
+                "apps": [app],
+                "app": app,
+                "policies": app["policies"],
+            }[path.split("/")[-1]]
+
+    def check():
+        return ensure(
+            API(), "account", target, "worker", "reviewer", False, ("0", "1"), staging=False
+        )
+
+    assert check()["audience"] == "aud"
+    for field, stale in [
+        ("session_duration", "24h"),
+        ("auto_redirect_to_identity", True),
+        ("allowed_idps", ["account"]),
+    ]:
+        with monkeypatch.context() as patch:
+            patch.setitem(app, field, stale)
+            with pytest.raises(SystemExit, match="Access"):
+                check()
+
+
+def test_worker_lookup_finds_dedicated_worker_on_second_page():
+    import httpx
+
+    def respond(request):
+        page = request.url.params.get("page", "1")
+        name = {"1": "other", "2": "verdict"}[page]
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": [{"name": name, "id": page}],
+                "result_info": {"page": int(page), "per_page": 1, "total_count": 2},
+            },
+        )
+
+    production = runpy.run_path(str(PILOT.with_name("cf-production.py")))
+    with httpx.Client(
+        base_url="https://example.test", transport=httpx.MockTransport(respond)
+    ) as api:
+        assert production["owned_workers"](api, "/account")["verdict"] == "2"
