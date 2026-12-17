@@ -535,6 +535,13 @@
       render();
     };
     box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        box.value = "";
+        save();
+        return;
+      }
       if (submitKey(e)) {
         e.preventDefault();
         if (e.repeat || submitHeld) return;
