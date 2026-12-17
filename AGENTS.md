@@ -69,7 +69,8 @@ alongside choices and nonblank text. General notes do not answer every item.
 Use `data-optional` for additional instructions and corrections. Such fields stay
 editable and save normally, but do not create unanswered warnings or inflate the
 required progress counter. A page containing only optional fields still has Done.
-In the note editor, Cmd+Enter saves the note and Enter keeps inserting newlines.
+In the note editor (item notes and element comments), Enter or Cmd+Enter saves
+the note and Shift+Enter inserts a newline.
 Elsewhere in an open review, including text inputs and the active review in Feed,
 Enter opens Done confirmation; a second press after releasing Enter activates
 Send. Cmd+Enter sends directly through the same acknowledged-save workflow.

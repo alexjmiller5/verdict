@@ -321,7 +321,7 @@
     parent.append(...after);
   };
   const typing = (box) => box === box.ownerDocument.activeElement;
-  const submitKey = (e) => e.key === "Enter" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing;
+  const submitKey = (e) => e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing;
 
   const items = () => [...document.querySelectorAll("[data-item]")];
   const answerable = () => items().filter((i) => i.dataset.choices || "input" in i.dataset);
@@ -699,7 +699,7 @@
   const releaseSubmitKey = (e) => { if (e.key === "Enter") submitHeld = false; };
   const reviewKey = (e) => {
     if (e.defaultPrevented || e.target.closest?.(".vd-sheet:not(.vd-confirm)")) return;
-    if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && state?.status === "open" && !finishing) {
+    if (submitKey(e) && state?.status === "open" && !finishing) {
       e.preventDefault();
       if (e.repeat || submitHeld) return;
       submitHeld = true;

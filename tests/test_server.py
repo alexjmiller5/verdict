@@ -718,14 +718,11 @@ def test_done_counts_notes_and_nonblank_text(server, tmp_path, action, expected)
 
 
 @pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
-@pytest.mark.parametrize("selector", [".vd-slot textarea", ".vd-general", ".vd-sheet textarea"])
-def test_enter_confirmation_and_command_direct_send_preserve_note_editing(
-    server, tmp_path, selector
-):
+@pytest.mark.parametrize("selector", [".vd-slot textarea", ".vd-general"])
+def test_enter_confirmation_and_command_direct_send(server, tmp_path, selector):
     base, _ = server
     action = """
     const selector = SELECTOR;
-    if (selector === '.vd-sheet textarea') document.querySelector('.vd-note').click();
     const box = document.querySelector(selector);
     box.focus(); box.value = 'Keyboard answer'; box.dispatchEvent(new Event('input'));
     box.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', shiftKey:true, bubbles:true, cancelable:true}));
@@ -739,8 +736,7 @@ def test_enter_confirmation_and_command_direct_send_preserve_note_editing(
     box.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', metaKey:true, bubbles:true, cancelable:true}));
     await pause(900);
     document.body.dataset.result = JSON.stringify({
-      plainEnter, composing, enterPrompt, confirmation:!!document.querySelector('.vd-confirm'),
-      noteDialog:!!document.querySelector('.vd-sheet:not(.vd-confirm)')
+      plainEnter, composing, enterPrompt, confirmation:!!document.querySelector('.vd-confirm')
     });
     """.replace("SELECTOR", json.dumps(selector))
     page = (
@@ -751,17 +747,47 @@ def test_enter_confirmation_and_command_direct_send_preserve_note_editing(
     review = publish(base, files={"index.html": page})
     result = browser_result(review["url"], tmp_path, 5000)
     assert result["plainEnter"] and result["composing"]
-    assert result["enterPrompt"] is (selector != ".vd-sheet textarea")
+    assert result["enterPrompt"]
     assert not result["confirmation"]
-    assert not result["noteDialog"]
     state = httpx.get(f"{base}/api/reviews/{review['id']}").json()
-    assert state["status"] == ("open" if selector == ".vd-sheet textarea" else "done")
-    if selector == ".vd-sheet textarea":
-        assert state["comments"][0]["text"] == "Keyboard answer"
-    elif selector == ".vd-general":
+    assert state["status"] == "done"
+    if selector == ".vd-general":
         assert state["general"] == "Keyboard answer"
     else:
         assert state["answers"]["untouched"]["text"] == "Keyboard answer"
+
+
+@pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
+@pytest.mark.parametrize("opener", ["note", "comment mode"])
+def test_enter_saves_note_and_shift_enter_keeps_editing(server, tmp_path, opener):
+    base, _ = server
+    action = """
+    if ('OPENER' === 'note') document.querySelector('.vd-note').click();
+    else { button('comment mode').click(); document.querySelector('[data-item="q"] span').click(); }
+    const box = document.querySelector('.vd-sheet textarea');
+    const key = (extra) => {
+      const event = new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true, ...extra});
+      box.dispatchEvent(event);
+      return !event.defaultPrevented && box.isConnected;
+    };
+    box.value = 'First line\\nSecond line';
+    const newline = key({shiftKey:true}), composing = key({isComposing:true});
+    key({});
+    const closed = !document.querySelector('.vd-sheet');
+    await pause(900);
+    document.body.dataset.result = JSON.stringify({newline, composing, closed});
+    """.replace("OPENER", opener)
+    page = (
+        COMMENT_ANSWER_PAGE.split(b" button('comment mode').click();")[0]
+        + action.encode()
+        + b"})();</script></body></html>"
+    )
+    review = publish(base, files={"index.html": page})
+    result = browser_result(review["url"], tmp_path, 5000)
+    assert result == {"newline": True, "composing": True, "closed": True}
+    state = httpx.get(f"{base}/api/reviews/{review['id']}").json()
+    assert state["status"] == "open"
+    assert [c["text"] for c in state["comments"]] == ["First line\nSecond line"]
 
 
 SUBMIT_SAVE_PAGE = rb"""<html><body>
@@ -1510,7 +1536,7 @@ FEED_NAV_DRIVER = rb"""<html><body><iframe src="BASE/list"></iframe><script>
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-view=feed]'))await pause(50);
+ const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-feed-fold=expand]'))await pause(50);
  const d=f.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  while(d.querySelectorAll('.vd-feed-frame').length!==2||[...d.querySelectorAll('.vd-feed-frame')].some(x=>!x.verdictControls?.querySelector('.vd-general')))await pause(50);
  const [a,b]=d.querySelectorAll('.vd-feed-frame'),ad=a.contentDocument,bd=b.contentDocument;
@@ -1548,7 +1574,7 @@ FEED_REMOTE_DRIVER = rb"""<html><body><iframe src="BASE/list"></iframe><script>
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-view=feed]'))await pause(50);
+ const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-feed-fold=expand]'))await pause(50);
  const d=f.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  while(!d.querySelector('.vd-feed-frame')?.verdictControls?.querySelector('.vd-general'))await pause(50);
  const frame=d.querySelector('.vd-feed-frame'),doc=frame.contentDocument;
@@ -1602,7 +1628,7 @@ SHARED_FEED_DRIVER = rb"""<html><body><iframe src="BASE/list" style="width:WIDTH
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
+ const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-feed-fold=expand]'))await pause(30);
  const d=outer.contentDocument,w=outer.contentWindow,resizeCallbacks=new Map(),OriginalObserver=w.ResizeObserver;w.ResizeObserver=class extends OriginalObserver{constructor(callback){super(callback);this.replay=callback}observe(target){resizeCallbacks.set(target,this.replay);super.observe(target)}};d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();
  for(let i=0;i<80&&(d.querySelectorAll('.vd-feed-frame').length!==2||[...d.querySelectorAll('.vd-feed-frame')].some(f=>!f.contentDocument?.querySelector('.vd-slot')));i++)await pause(30);
  if(d.querySelectorAll('.vd-feed-frame').length!==2){document.body.dataset.result=JSON.stringify({error:d.body.innerHTML});return;}
@@ -1829,7 +1855,7 @@ def test_tab_shortcut_requires_two_deliberate_presses_and_shows_hints(server, tm
 FEED_SHORTCUT_DRIVER = rb"""<html><body><iframe src="BASE/list"></iframe><script>
 const realFetch=window.fetch;window.fetch=(u,o)=>realFetch(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);const d=outer.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
+(async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-feed-fold=expand]'))await pause(30);const d=outer.contentDocument;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
 const frame=d.querySelector('.vd-feed-frame'),child=frame.contentDocument,notes=frame.verdictControls.querySelector('.vd-general'),answer=child.querySelector('.vd-slot textarea');answer.value='Feed answer';answer.dispatchEvent(new Event('input'));notes.value='Feed note';notes.dispatchEvent(new Event('input'));
 const target='FOCUS'==='index'?d.querySelector('h1'):'FOCUS'==='content'?child.querySelector('main'):notes;target.tabIndex=0;target.focus();const down=n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:false,bubbles:true,cancelable:true})),up=n=>n.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',metaKey:true,bubbles:true}));
 down(target);const dialog=d.querySelector('.vd-confirm');if(!dialog){document.body.dataset.result=JSON.stringify({opened:false});return;}down(dialog);await pause(50);const heldSafe=d.querySelectorAll('.vd-confirm').length===1&&d.querySelectorAll('.vd-feed-post').length===1;up(dialog);down(dialog);await pause(600);const saved=await realFetch('BASE/api/reviews/'+frame.src.split('/')[4]).then(r=>r.json());document.body.dataset.result=JSON.stringify({opened:true,heldSafe,posts:d.querySelectorAll('.vd-feed-post').length,saved});
@@ -1894,12 +1920,15 @@ def test_two_press_shortcut_keeps_save_order_and_retryable_answers(server, tmp_p
 
 
 @pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
-def test_note_shortcut_and_held_key_do_not_promote_note_save_to_done(server, tmp_path):
+@pytest.mark.parametrize("meta", [b"true", b"false"])
+def test_note_shortcut_and_held_key_do_not_promote_note_save_to_done(server, tmp_path, meta):
     base, _ = server
     page = TAB_SHORTCUT_PAGE.replace(b"FOCUS", b"content")
     page = page.replace(
         b"down(target);const dialog=",
-        b"document.querySelector('.vd-note').click();const editor=document.querySelector('.vd-sheet textarea');editor.value='Keyboard item note';editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,cancelable:true}));down(document.body);down(document.body,true);const noteSafe=!document.querySelector('.vd-sheet')&&!document.querySelector('.vd-confirm');up(document.body);down(target);const dialog=",
+        b"document.querySelector('.vd-note').click();const editor=document.querySelector('.vd-sheet textarea');editor.value='Keyboard item note';editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:META,bubbles:true,cancelable:true}));down(document.body);down(document.body,true);const noteSafe=!document.querySelector('.vd-sheet')&&!document.querySelector('.vd-confirm');up(document.body);down(target);const dialog=".replace(
+            b"META", meta
+        ),
         1,
     )
     page = page.replace(
@@ -1996,7 +2025,7 @@ def test_feed_does_not_leave_viewport_gap_after_folding(server, tmp_path, width)
             "index.html": rb"""<html><body><iframe src="BASE/list" style="width:WIDTHpx;height:800px"></iframe><script>
 const original=window.fetch;window.fetch=(u,o)=>original(String(u).replace(/wait=\d+/,'wait=0'),o);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
+(async()=>{const f=document.querySelector('iframe');while(!f.contentDocument?.querySelector('[data-feed-fold=expand]'))await pause(30);
 const d=f.contentDocument,w=f.contentWindow;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(d.querySelectorAll('.vd-feed-frame').length!==3||[...d.querySelectorAll('.vd-feed-frame')].some(f=>!f.verdictControls))await pause(30);await pause(150);
 const feed=d.querySelector('#vd-feed'),folds=[...d.querySelectorAll('.vd-post-toggle')];const gap=()=>parseFloat(w.getComputedStyle(feed).paddingBottom);
 const initial=gap();folds[0].click();await pause(100);const middle=gap();folds[0].click();await pause(100);const expanded=gap();
@@ -2026,12 +2055,12 @@ def test_feed_question_note_banner_uses_outer_viewport(server, tmp_path, width):
     driver_html = b"""<html><body><iframe src="BASE/list" style="width:WIDTHpx;height:700px"></iframe><script>
 const realFetch=window.fetch;window.fetch=(url,opts)=>realFetch(String(url).replace(/wait=\\d+/, "wait=0"),opts);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-view=feed]'))await pause(30);
+(async()=>{const outer=document.querySelector('iframe');while(!outer.contentDocument?.querySelector('[data-feed-fold=expand]'))await pause(30);
 const d=outer.contentDocument,w=outer.contentWindow;d.querySelector('[data-view=feed]').click();d.querySelector('[data-feed-fold=expand]').click();while(!d.querySelector('.vd-feed-frame')?.verdictControls)await pause(30);
 const frame=d.querySelector('.vd-feed-frame'),child=frame.contentDocument;child.querySelector('.vd-note').click();await pause(30);
 const sheet=d.querySelector('.vd-sheet:not(.vd-confirm)');if(!sheet){document.body.dataset.result=JSON.stringify({banner:false});return;}
 const rect=sheet.getBoundingClientRect(),box=sheet.querySelector('textarea');const visible=rect.top>=0&&rect.bottom<=w.innerHeight+1,focused=d.activeElement===box;
-box.value='Question note';box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,cancelable:true}));box.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',bubbles:true}));await pause(500);
+box.value='Question note';box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));box.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',bubbles:true}));await pause(500);
 const saved=await fetch('BASE/api/reviews/REVIEW').then(r=>r.json());const removed=!d.querySelector('.vd-sheet');child.querySelector('.vd-pin').click();const edit=d.querySelector('.vd-sheet'),restored=edit.querySelector('textarea').value==='Question note';[...edit.querySelectorAll('button')].find(b=>b.textContent==='Cancel').click();
 document.body.dataset.result=JSON.stringify({banner:true,visible,focused,removed,restored,canceled:!d.querySelector('.vd-sheet'),saved});
 })().catch(e=>document.body.dataset.result=JSON.stringify({error:String(e)}));</script></body></html>"""
