@@ -40,6 +40,7 @@ design: the whole agent contract is the `verdict` CLI.
 | `data-item="id"` | something to answer or annotate; `id` is the key in `answers` |
 | `data-choices="a\|b\|c"` | pick one; `data-default` names the recommendation (else the first) |
 | `data-input="placeholder"` | free-text answer |
+| `data-multiple` | with `data-choices`: pick any number; `data-default="a\|c"` recommends several (dashed outline); answer is `{"choices": [...]}` in page order |
 | `data-optional` | supplemental answer excluded from required counts and unanswered warnings; still saved |
 | `data-section="name"` | groups page content without adding review controls |
 

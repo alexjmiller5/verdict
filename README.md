@@ -23,7 +23,8 @@ verdict gc                 # remove dead waiters, kill orphan waits, list stale 
 ```
 
 The page contract is three attributes: `data-item="id"` marks something to
-answer, `data-choices="a|b|c"` (with `data-default`) makes it a pick-one,
+answer, `data-choices="a|b|c"` (with `data-default`) makes it a pick-one
+(add `data-multiple` for pick-any, with several `|`-separated defaults),
 `data-input` makes it free text. Everything else is still annotatable in
 comment mode (Ctrl+Option+C toggles it). Images next to `index.html` are published with it.
 

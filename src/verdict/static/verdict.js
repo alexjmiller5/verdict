@@ -3,6 +3,7 @@
  * Page contract (what the agent writes):
  *   [data-item="id"]                   something to answer or annotate
  *   [data-choices="a|b|c"]             pick one; data-default picks the recommendation (else the first)
+ *   [data-choices][data-multiple]      pick any; data-default="a|c" recommends several
  *   [data-input]                       free text answer
  * Everything else is annotatable in comment mode (tap any element).
  * Done sends only what the reviewer touched; the accept buttons are the way to
@@ -330,16 +331,19 @@
   let loadedRevision = null;
   // `verdict update` replaced the page: show the new one (answers are kept server-side)
   const replaced = (s) => loadedRevision !== null && s.revision !== loadedRevision;
+  const multiple = (item) => "multiple" in item.dataset;
   const defaultFor = (item) => {
     const choices = (item.dataset.choices || "").split("|").filter(Boolean);
     return item.dataset.default || choices[0] || null;
   };
+  // Multi-select recommendations: data-default lists several with "|"; none named = none recommended.
+  const defaultsFor = (item) => (item.dataset.default || "").split("|").filter(Boolean);
   const answer = (key) => state.answers[key] || {};
 
   const isAnswered = (item) => {
     const key = item.dataset.item;
     const current = answer(key);
-    return !!(current.choice || current.text?.trim() ||
+    return !!(current.choice || current.choices?.length || current.text?.trim() ||
       state.comments.some((c) => c.item === key && c.text?.trim()));
   };
 
@@ -410,17 +414,28 @@
     const before = [];
     const choices = (item.dataset.choices || "").split("|").filter(Boolean);
     if (choices.length) {
-      const def = defaultFor(item);
-      const group = el("div", { class: "vd-choices" });
+      const multi = multiple(item);
+      const defs = multi ? defaultsFor(item) : [defaultFor(item)];
+      const group = el("div", multi ? { class: "vd-choices vd-multi", role: "group", "aria-label": "pick any" } : { class: "vd-choices" });
+      if (multi) group.append(el("span", { class: "vd-hint" }, "pick any"));
       for (const choice of choices) {
-        const picked = current.choice === choice;
+        const picked = multi ? !!current.choices?.includes(choice) : current.choice === choice;
         const btn = el(
           "button",
           {
             type: "button",
-            class: `vd-choice${picked ? " vd-picked" : ""}${choice === def ? " vd-default" : ""}`,
+            class: `vd-choice${picked ? " vd-picked" : ""}${defs.includes(choice) ? " vd-default" : ""}`,
             "aria-pressed": String(picked),
             onclick: () => {
+              if (multi) {
+                const now = answer(key).choices || [];
+                const next = now.includes(choice) ? now.filter((c) => c !== choice) : choices.filter((c) => c === choice || now.includes(c));
+                setAnswer(key, { choices: next });
+                btn.classList.toggle("vd-picked", next.includes(choice));
+                btn.setAttribute("aria-pressed", String(next.includes(choice)));
+                slot.querySelector(".vd-tag")?.remove();
+                return;
+              }
               const nextChoice = answer(key).choice === choice ? null : choice;
               setAnswer(key, { choice: nextChoice });
               for (const button of group.children) {
@@ -463,7 +478,11 @@
     const patch = {};
     for (const item of scope.querySelectorAll("[data-item][data-choices]")) {
       const key = item.dataset.item;
-      if (!answer(key).choice) {
+      if (multiple(item)) {
+        if (answer(key).choices?.length || !defaultsFor(item).length) continue;
+        state.answers[key] = { ...answer(key), choices: defaultsFor(item), defaulted: true };
+        patch[key] = state.answers[key];
+      } else if (!answer(key).choice) {
         state.answers[key] = { ...answer(key), choice: defaultFor(item), defaulted: true };
         patch[key] = state.answers[key];
       }

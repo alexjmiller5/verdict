@@ -56,7 +56,8 @@
 .vd-choice.vd-default { border-style: dashed; }
 .vd-choice.vd-picked { background: var(--vd-accent); color: var(--vd-on-accent); border-color: var(--vd-accent); }
 .vd-note { color: var(--vd-muted); }
-.vd-tag { color: var(--vd-muted); font-size: 12px; }
+.vd-tag, .vd-hint { color: var(--vd-muted); font-size: 12px; }
+.vd-hint { align-self: center; }
 .vd-text { width: 100%; min-height: 3rem; font: 14px system-ui, sans-serif; padding: .5rem; border-radius: .5rem; border: 1px solid var(--vd-line); background: var(--vd-bg); color: var(--vd-fg); box-sizing: border-box; }
 
 .vd-bar { position: static; left: 0; right: 0; bottom: 0; margin-top: 1.5rem; z-index: 9999; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom));

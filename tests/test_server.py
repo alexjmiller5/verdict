@@ -2145,3 +2145,38 @@ def test_index_route_reload_history_and_list_width(server, tmp_path):
         "rootFeed": True,
     }
     assert result["wide"] > result["centered"]
+
+
+# Multi-select: dashed recommendations on several choices, toggles keep page
+# order, accept-all takes every recommendation.
+MULTI_PAGE = b"""<html><body>
+<p data-item="m" data-choices="a|b|c" data-multiple data-default="a|c">M</p>
+<p data-item="n" data-choices="x|y|z" data-multiple data-default="x|z">N</p>
+<script>
+const realFetch = window.fetch;
+window.fetch = (url, opts) => realFetch(String(url).replace(/wait=\\d+/, "wait=0"), opts);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const btns = (key) => [...document.querySelector(`.vd-slot[data-for="${key}"]`).querySelectorAll(".vd-choice")];
+(async () => {
+  while (!document.querySelector('.vd-slot[data-for="m"] .vd-choice')) await pause(50);
+  const dashed = btns("m").filter((b) => b.classList.contains("vd-default")).map((b) => b.textContent);
+  const [a, b, c] = btns("m");
+  c.click(); a.click(); b.click(); b.click();
+  const pressed = btns("m").map((x) => x.getAttribute("aria-pressed"));
+  await pause(1000);
+  document.querySelector(".vd-accept-action").click();
+  await pause(1000);
+  document.body.dataset.result = JSON.stringify({ dashed, pressed });
+})();
+</script></body></html>"""
+
+
+@pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
+def test_multiselect_marks_several_recommendations_and_saves_a_list(server, tmp_path):
+    base, _ = server
+    review = publish(base, files={"index.html": MULTI_PAGE})
+    result = browser_result(review["url"], tmp_path, 8000)
+    assert result == {"dashed": ["a", "c"], "pressed": ["true", "false", "true"]}
+    answers = httpx.get(f"{base}/api/reviews/{review['id']}").json()["answers"]
+    assert answers["m"] == {"choices": ["a", "c"], "defaulted": False}
+    assert answers["n"] == {"choices": ["x", "z"], "defaulted": True}
