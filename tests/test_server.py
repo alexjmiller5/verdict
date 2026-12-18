@@ -688,6 +688,31 @@ def test_deleting_last_comment_removes_its_target_outline(server, tmp_path):
     assert httpx.get(f"{base}/api/reviews/{review['id']}").json()["comments"] == []
 
 
+REOPEN_NOTE_PAGE = b"""<html><body>
+<p data-item="q" data-choices="yes|no"><span>Question</span></p>
+<script>
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
+(async () => {
+ while (!document.querySelector('.vd-note')) await pause(50);
+ document.querySelector('.vd-note').click();
+ document.querySelector('.vd-sheet textarea').value = 'First thought';
+ button('Add note').click();
+ await pause(100);
+ document.querySelector('.vd-note').click();
+ document.body.dataset.result = JSON.stringify({text: document.querySelector('.vd-sheet textarea').value, update: !!button('Update')});
+})();
+</script></body></html>"""
+
+
+@pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
+def test_note_button_reopens_existing_note(server, tmp_path):
+    base, _ = server
+    review = publish(base, files={"index.html": REOPEN_NOTE_PAGE})
+    result = browser_result(review["url"], tmp_path, 5000)
+    assert result == {"text": "First thought", "update": True}
+
+
 @pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
 @pytest.mark.parametrize(
     "action, expected",

@@ -466,7 +466,11 @@
     const mine = state.comments.filter((c) => c.item === key);
     const noteBtn = el(
       "button",
-      { type: "button", class: "vd-note", onclick: () => compose(item, key) },
+      { type: "button", class: "vd-note", onclick: () => {
+          // reopen the item's latest note instead of stacking a new one
+          const last = state.comments.findLastIndex((c) => c.item === key);
+          compose(item, key, last < 0 ? null : last);
+        } },
       mine.length ? `notes (${mine.length})` : "note"
     );
     const after = [noteBtn];
