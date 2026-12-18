@@ -516,6 +516,8 @@
   const compose = (target, itemKey = null, existingIndex = null) => {
     if (finishing) return;
     const sheetDocument = feedFrame ? window.parent.document : document;
+    // one sheet at a time: re-clicking note must not stack sheets that each add a note
+    sheetDocument.querySelectorAll(".vd-sheet").forEach((s) => s.remove());
     const existing = existingIndex === null ? null : state.comments[existingIndex];
     const snippet = (target.innerText || target.alt || target.tagName).trim().slice(0, 120);
     const sheet = el("div", { class: "vd-sheet" });
@@ -530,8 +532,10 @@
         text,
         at: new Date().toISOString(),
       };
-      if (existing) {
-        if (text) state.comments[existingIndex] = { ...existing, text };
+      const live = existing ? state.comments.indexOf(existing) : itemKey ? state.comments.findLastIndex((c) => c.item === itemKey) : -1;
+      if (live >= 0) {
+        existingIndex = live;
+        if (text) state.comments[existingIndex] = { ...state.comments[existingIndex], text };
         else state.comments.splice(existingIndex, 1);
       } else if (text) state.comments.push(comment);
       queueSave({ comments: state.comments });

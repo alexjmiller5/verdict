@@ -696,11 +696,19 @@ const button = text => [...document.querySelectorAll('button')].find(b => b.text
 (async () => {
  while (!document.querySelector('.vd-note')) await pause(50);
  document.querySelector('.vd-note').click();
+ document.querySelector('.vd-note').click();
+ document.querySelector('.vd-note').click();
  document.querySelector('.vd-sheet textarea').value = 'First thought';
  button('Add note').click();
  await pause(100);
  document.querySelector('.vd-note').click();
- document.body.dataset.result = JSON.stringify({text: document.querySelector('.vd-sheet textarea').value, update: !!button('Update')});
+ document.querySelector('.vd-note').click();
+ const sheets = document.querySelectorAll('.vd-sheet').length;
+ const text = document.querySelector('.vd-sheet textarea').value, update = !!button('Update');
+ document.querySelector('.vd-sheet textarea').value = 'Second thought';
+ button('Update').click();
+ await pause(100);
+ document.body.dataset.result = JSON.stringify({text, update, sheets, label: document.querySelector('.vd-note').textContent});
 })();
 </script></body></html>"""
 
@@ -710,7 +718,7 @@ def test_note_button_reopens_existing_note(server, tmp_path):
     base, _ = server
     review = publish(base, files={"index.html": REOPEN_NOTE_PAGE})
     result = browser_result(review["url"], tmp_path, 5000)
-    assert result == {"text": "First thought", "update": True}
+    assert result == {"text": "First thought", "update": True, "sheets": 1, "label": "notes (1)"}
 
 
 @pytest.mark.skipif(not CHROME, reason="needs Chrome or Chromium")
