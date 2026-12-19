@@ -32,7 +32,7 @@ jobs:
           uv sync --locked
           uv run ruff check .
           uv run ruff format --check .
-          uv run pytest -q tests/test_migration.py tests/test_cf_pilot.py tests/test_cloud_migrate.py
+          uv run pytest -q tests/test_migration.py tests/test_cf_production.py tests/test_cloud_migrate.py
           bun install --global wrangler@4.148.0
           export PATH="$(bun pm bin --global):$PATH"
           uv run scripts/cloud-production-smoke.py
@@ -44,7 +44,7 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           CLOUDFLARE_API_TOKEN: op://Verdict/Verdict CI Cloudflare Token/production-api-token
           CLOUDFLARE_ACCOUNT_ID: op://Verdict/Verdict CI Cloudflare Token/account-id
-          VERDICT_PILOT_REVIEWER: op://Verdict/Verdict ENV/VERDICT_PILOT_REVIEWER
+          VERDICT_REVIEWER: op://Verdict/Verdict ENV/VERDICT_REVIEWER
       - name: Package and deploy Worker without preview URLs
         env:
           TARGET: ${{ inputs.target }}

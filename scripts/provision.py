@@ -12,9 +12,6 @@ import sys
 import httpx
 
 OPERATOR = "op://4eeyrkqibibn7k4j6rz2fbzvxm/mxxpo6neiz3grdyrjj7rv7nume/credential"
-PILOT = "verdict-pilot"
-TOKEN_NAME = "Verdict CI Cloudflare Token"
-PILOT_CLI = "Verdict Pilot CLI"
 PRODUCTION_CI = "Verdict CI Cloudflare Production Token"
 HOSTED_WORKERS = ("verdict", "verdict-rehearsal")
 BOOTSTRAP_TOKENS = {
@@ -23,11 +20,6 @@ BOOTSTRAP_TOKENS = {
     "rehearsal-cli": ("Verdict Rehearsal CLI", "VERDICT_REHEARSAL_CLI", "168h"),
 }
 CLIENT_TOKENS = {"mini": "Verdict Mini CLI", "laptop": "Verdict Laptop CLI"}
-CLI_FIELDS = {
-    "VERDICT_PILOT_CLI_TOKEN_ID": "id",
-    "VERDICT_PILOT_CLI_CLIENT_ID": "client_id",
-    "VERDICT_PILOT_CLI_CLIENT_SECRET": "client_secret",
-}
 API = "https://api.cloudflare.com/client/v4"
 
 
@@ -54,7 +46,7 @@ def account_id(api):
         return account
     accounts = response_result(api.get("/accounts"))
     if len(accounts) != 1:
-        raise SystemExit("Set CLOUDFLARE_ACCOUNT_ID to select the pilot account")
+        raise SystemExit("Set CLOUDFLARE_ACCOUNT_ID to select the Verdict account")
     return accounts[0]["id"]
 
 
@@ -70,11 +62,9 @@ def editor_policy(account, worker, editor_group):
     }
 
 
-def deploy_token(api, account, *, production=False):
-    if not production and (value := os.environ.get("VERDICT_SCOPED_EDITOR_TOKEN")):
-        return value
-    names = HOSTED_WORKERS if production else (PILOT,)
-    token_name = PRODUCTION_CI if production else TOKEN_NAME
+def deploy_token(api, account):
+    names = HOSTED_WORKERS
+    token_name = PRODUCTION_CI
     prefix = f"/accounts/{account}"
     workers = response_result(api.get(f"{prefix}/workers/workers"))
     selected = [entry for entry in workers if entry["name"] in names]
@@ -103,11 +93,7 @@ def deploy_token(api, account, *, production=False):
     ) as scoped:
         for worker_name in names:
             response_result(scoped.get(f"{prefix}/workers/scripts/{worker_name}/settings"))
-        other = (
-            PILOT
-            if production
-            else next((entry["name"] for entry in workers if entry["name"] != PILOT), None)
-        )
+        other = next((entry["name"] for entry in workers if entry["name"] not in names), None)
         if other:
             denied = scoped.get(f"{prefix}/workers/scripts/{other}/settings")
             if denied.status_code not in (403, 404):
@@ -194,28 +180,19 @@ def main():
         print(
             *(
                 "account-id",
-                "api-token",
                 "production-api-token",
-                "VERDICT_PILOT_REVIEWER",
-                *CLI_FIELDS,
+                "VERDICT_REVIEWER",
                 *names,
             ),
             sep="\n",
         )
         return
     if sys.argv[1:] == ["--batches"]:
-        print(
-            json.dumps(
-                {"pilot-cli": list(CLI_FIELDS)}
-                | {batch: list(fields) for batch, fields in hosted_batches.items()}
-            )
-        )
+        print(json.dumps({batch: list(fields) for batch, fields in hosted_batches.items()}))
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--batch":
         batch = sys.argv[2]
-        if batch == "pilot-cli":
-            name, duration, fields = PILOT_CLI, "168h", CLI_FIELDS
-        elif batch in BOOTSTRAP_TOKENS:
+        if batch in BOOTSTRAP_TOKENS:
             name, _, duration = BOOTSTRAP_TOKENS[batch]
             fields = hosted_batches[batch]
         else:
@@ -240,8 +217,8 @@ def main():
     if len(sys.argv) != 3 or sys.argv[1] != "--field":
         raise SystemExit("Usage: provision.py --list | --field NAME")
     field = sys.argv[2]
-    if field == "VERDICT_PILOT_REVIEWER":
-        email = os.environ.get("VERDICT_PILOT_REVIEWER")
+    if field == "VERDICT_REVIEWER":
+        email = os.environ.get("VERDICT_REVIEWER")
         if not email:
             raise SystemExit(
                 "Resolve the authenticated Cloudflare reviewer's email before bootstrap"
@@ -250,10 +227,8 @@ def main():
         return
     with operator_client() as api:
         account = account_id(api)
-        if field == "api-token":
+        if field == "production-api-token":
             print(deploy_token(api, account))
-        elif field == "production-api-token":
-            print(deploy_token(api, account, production=True))
         elif field == "account-id":
             print(account)
         else:

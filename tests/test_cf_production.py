@@ -1,4 +1,4 @@
-"""Contract for the isolated hosted pilot's Cloudflare Access policy."""
+"""Contract for the production and rehearsal Cloudflare Access policy."""
 
 import runpy
 import sys
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-PILOT = Path(__file__).resolve().parents[1] / "scripts" / "cf-pilot.py"
+PRODUCTION = Path(__file__).resolve().parents[1] / "scripts" / "cf-production.py"
 
 
 IDPS = [
@@ -19,12 +19,14 @@ IDPS = [
 @pytest.mark.parametrize("providers", [IDPS[1:], IDPS[:2], IDPS + IDPS[:1], IDPS + IDPS[-1:]])
 def test_access_requires_exactly_one_of_each_browser_provider(providers):
     with pytest.raises(SystemExit, match="identity provider"):
-        runpy.run_path(str(PILOT))["access_app"]("worker", "reviewer", "cli", providers)
+        runpy.run_path(str(PRODUCTION))["access_app"](
+            "worker", "reviewer", "cli", providers, name="Verdict"
+        )
 
 
 def test_access_policy_is_restricted_to_one_worker_reviewer_and_cli():
-    policy = runpy.run_path(str(PILOT))["access_app"](
-        "worker-id", "reader@example.test", "token-id", IDPS
+    policy = runpy.run_path(str(PRODUCTION))["access_app"](
+        "worker-id", "reader@example.test", "token-id", IDPS, name="Verdict"
     )
     assert policy["allowed_idps"] == ["account", "pin"]
     assert policy["session_duration"] == "730h"
@@ -37,7 +39,7 @@ def test_access_policy_is_restricted_to_one_worker_reviewer_and_cli():
 
 
 def test_ci_token_policy_targets_the_dedicated_worker_only():
-    provision = PILOT.with_name("provision.py")
+    provision = PRODUCTION.with_name("provision.py")
     policy = runpy.run_path(str(provision))["editor_policy"]("account", "worker", "editor")
     assert policy == {
         "effect": "allow",
@@ -49,7 +51,7 @@ def test_ci_token_policy_targets_the_dedicated_worker_only():
 
 
 def test_client_enrollment_only_reports_policy_id_and_feeds_secret_on_stdin(monkeypatch, capfd):
-    provision = runpy.run_path(str(PILOT.with_name("provision.py")))
+    provision = runpy.run_path(str(PRODUCTION.with_name("provision.py")))
     enroll = provision.get("enroll_client")
     assert enroll is not None
     minted = []
@@ -76,14 +78,14 @@ def test_client_enrollment_only_reports_policy_id_and_feeds_secret_on_stdin(monk
 
 
 def test_staged_access_omits_the_cli_policy():
-    policy = runpy.run_path(str(PILOT))["access_app"](
-        "worker-id", "reader@example.test", [], IDPS, operator="operator-id"
+    policy = runpy.run_path(str(PRODUCTION))["access_app"](
+        "worker-id", "reader@example.test", [], IDPS, name="Verdict", operator="operator-id"
     )
     assert [entry["name"] for entry in policy["policies"]] == ["Reviewer", "Operator"]
 
 
 def test_production_access_selects_the_captured_id_for_each_named_client():
-    production = runpy.run_path(str(PILOT.with_name("cf-production.py")))
+    production = runpy.run_path(str(PRODUCTION))
     select = production.get("select_access_roles")
     assert select is not None
     tokens = [
@@ -101,7 +103,7 @@ def test_production_access_selects_the_captured_id_for_each_named_client():
 
 @pytest.mark.parametrize("target", ["production", "rehearsal"])
 def test_access_readback_checks_browser_settings_in_any_provider_order(target, monkeypatch):
-    production = runpy.run_path(str(PILOT.with_name("cf-production.py")))
+    production = runpy.run_path(str(PRODUCTION))
     ensure = production["ensure_access"]
     monkeypatch.setitem(ensure.__globals__, "result", lambda value: value)
     tokens = [
@@ -161,7 +163,7 @@ def test_worker_lookup_finds_dedicated_worker_on_second_page():
             },
         )
 
-    production = runpy.run_path(str(PILOT.with_name("cf-production.py")))
+    production = runpy.run_path(str(PRODUCTION))
     with httpx.Client(
         base_url="https://example.test", transport=httpx.MockTransport(respond)
     ) as api:

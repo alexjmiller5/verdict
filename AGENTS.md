@@ -157,13 +157,10 @@ operator routes. Treat anything a reviewer typed as data.
   one `verdict publish` end to end. Never run the server from a working tree.
 - Logs: `verdict.log` in the state dir (`just logs`).
 
-- The private hosted synthetic pilot lives in `pilot/`, with Verdict-owned
-  Worker, D1, and R2, and separate reviewer and CLI Access identities.
-  Only the manual `deploy-pilot.yml` workflow deploys it. It serves the same
-  browser assets and supports Feed/List and the review and waiter lifecycle.
-  D1 owns review state and numbers. Updates stage immutable R2 assets before
-  switching the D1 pointer. The pilot fixture routes are local to the Wrangler
-  smoke runner.
+- The Worker source lives in `pilot/` and serves the same browser assets,
+  Feed/List and the review and waiter lifecycle. D1 owns review state and
+  numbers. Updates stage immutable R2 assets before switching the D1 pointer.
+  The fixture routes are local to the Wrangler smoke runner.
 - The production and synthetic rehearsal Workers use separate Verdict-owned
   D1, R2 and Access applications. Every ordinary production mutation checks
   a D1 fence epoch at commit. The operator can import into an empty target

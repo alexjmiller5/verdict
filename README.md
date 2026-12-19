@@ -122,9 +122,9 @@ verdict macos-credentials read | python3 -c 'import json, sys; assert json.load(
 
 See [AGENTS.md](AGENTS.md) for the architecture, page contract and API.
 
-## Local Cloudflare pilot
+## Local Cloudflare smoke
 
-Run the synthetic-only pilot with Wrangler on PATH. Use the Chrome executable
+Run the synthetic-only local Worker smoke with Wrangler on PATH. Use the Chrome executable
 to exercise Feed, List, and review submission in an isolated browser profile.
 
 ```sh
@@ -146,47 +146,11 @@ fixture import and export routes are included only in the local Wrangler
 rehearsal bundle. Omit `--browser` to run HTTP and migration checks without
 starting Chrome.
 
-For a hosted pilot, use Verdict-owned resources and scoped deploy, browser
-and CLI identities. Prove those identities, denial through alternative
-hostnames, and the live synthetic round trip before proposing a data cutover.
-
-### Hosted synthetic pilot
-
-`scripts/cf-pilot.py` inspects the dedicated Worker, private R2 bucket and D1
-database by default. Its `--apply` option uses an operator credential to
-initialize those resources and the pilot schema. The initial Worker returns
-403 and its production and preview URLs are disabled.
-
-The manual **Deploy isolated Verdict pilot** workflow uses a Verdict-owned
-Cloudflare **Editor** account token scoped to the existing `verdict-pilot`
-Worker. Project bootstrap provisions the scoped Editor token and the test
-CLI credential, and stores them with the verified reviewer identity in the
-Verdict vault. The deployment requires `VERDICT_PILOT_D1_ID` as a
-repository variable. Keep `VERDICT_PILOT_ENABLED` unset until the Worker-level
-Access policy is installed. With the reviewer resolved in the environment,
-`scripts/cf-pilot.py --access <service-token-id>` configures that policy for
-the dedicated CLI credential. Pilot, rehearsal and production all require
-one Cloudflare account provider and one email one-time PIN provider. The
-named reviewer can choose either method, with automatic redirect disabled
-and a 730-hour app session. CLI and operator roles use service tokens.
-
-Pilot activation also needs
-`VERDICT_PILOT_ACCESS_AUDIENCE`, `VERDICT_PILOT_ACCESS_ISSUER`, and
-`VERDICT_PILOT_CLI_CLIENT_ID`. Preview URLs
-stay disabled. Use `VERDICT_PROXY_HEADERS` for optional JSON HTTP headers on
-the CLI; supply credentials at runtime from the caller's secure storage.
-
-Once the isolated pilot is deployed behind Access, run
-`uv run scripts/cloud-pilot-remote.py <pilot-origin>` with the dedicated CLI
-headers loaded. Submit the printed synthetic review through the browser, then
-run the same command with `--verify <review-id>`. The verifier checks anonymous
-and role-based denial, the browser's saved answer, and CLI closure.
-
-For a scoped hosted parity check, pass `--parity <closed-synthetic-review-id>`
-with the same dedicated CLI headers. It uses an existing acceptance fixture,
-checks the Access role boundary, reopens and replaces the synthetic page while
-the API waits, then closes it again. The local browser check exercises the
-reviewer role's Feed, List, and submission controls.
+Rehearsal and production both require one Cloudflare account provider and one
+email one-time PIN provider. The named reviewer can choose either method, with
+automatic redirect disabled and a 730-hour app session. CLI and operator roles
+use service tokens. Use `VERDICT_PROXY_HEADERS` for optional JSON HTTP headers
+on the CLI; supply credentials at runtime from the caller's secure storage.
 
 ### Offline store snapshots
 
@@ -227,7 +191,7 @@ the snapshot into memory and budget staged disk writes to retain 2 GiB free.
 
 The production Worker uses its own D1 and private R2 bucket. The rehearsal
 uses the same code with a different Worker, Access app, database, bucket and
-service tokens. The hosted pilot remains independent. The production
+service tokens. The production
 application starts fenced in D1. Deployment and redeployment leave the fence
 state intact. Preview URLs stay disabled.
 
