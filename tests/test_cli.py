@@ -440,3 +440,25 @@ def test_proxy_headers_command_failure_blocks_requests(monkeypatch, capfd, comma
         cli(["show", "synthetic"])
     assert "fixture-secret" not in str(err.value)
     assert capfd.readouterr() == ("", "")
+
+
+def test_list_json_reports_many_reviews_in_one_call(base, review_dir, capsys):
+    ids = []
+    for title in ("first", "second", "third"):
+        _, out, _ = run(capsys, "publish", str(review_dir), "--title", title, "--task", title)
+        ids.append(published_id(out))
+    run(capsys, "close", ids[1])
+
+    code, out, _ = run(capsys, "list", "--json")
+    listed = {r["id"]: r for r in json.loads(out)}
+    assert code == 0 and set(listed) == {ids[0], ids[2]}
+    assert listed[ids[0]]["status"] == "open" and listed[ids[0]]["task"] == "first"
+
+    code, out, _ = run(capsys, "list", "--json", "--all")
+    assert {r["id"] for r in json.loads(out)} == set(ids)
+
+    number = listed[ids[2]]["number"]
+    code, out, _ = run(capsys, "list", "--json", "--after", str(number - 1))
+    assert [r["id"] for r in json.loads(out)] == [ids[2]]
+    code, out, _ = run(capsys, "list", "--after", str(number - 1))
+    assert out.count("\n") == 1 and ids[2] in out

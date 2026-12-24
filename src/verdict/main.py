@@ -219,15 +219,22 @@ def show(args, settings: Settings) -> int:
 
 def list_reviews(args, settings: Settings) -> int:
     with client(settings) as http:
-        reviews = http.get("/api/reviews").raise_for_status().json()["reviews"]
+        reviews = (
+            http.get("/api/reviews", params={"after": args.after})
+            .raise_for_status()
+            .json()["reviews"]
+        )
+    reviews = [r for r in reviews if args.all or r["status"] != "closed"]
+    if args.json:
+        print(json.dumps(reviews))
+        return 0
     stale = {r["id"] for r in stale_reviews(reviews, settings.stale_days)}
     for r in reviews:
-        if args.all or r["status"] != "closed":
-            flag = " STALE" if r["id"] in stale else ""
-            waiters = f" waiters={len(r['waiters'])}" if r["waiters"] else ""
-            print(
-                f"#{r.get('number', '?')} {r['id']}  {r['status']:<6} {age(r['updated']):>4}  {r['title']}{flag}{waiters}"
-            )
+        flag = " STALE" if r["id"] in stale else ""
+        waiters = f" waiters={len(r['waiters'])}" if r["waiters"] else ""
+        print(
+            f"#{r.get('number', '?')} {r['id']}  {r['status']:<6} {age(r['updated']):>4}  {r['title']}{flag}{waiters}"
+        )
     return 0
 
 
@@ -332,6 +339,10 @@ def cli(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("list", help="list reviews (open and done; --all includes closed)")
     p.add_argument("--all", action="store_true")
+    p.add_argument("--json", action="store_true", help="print the reviews as a JSON array")
+    p.add_argument(
+        "--after", type=int, default=0, help="only reviews numbered above this (default: all)"
+    )
     p.set_defaults(fn=list_reviews)
 
     p = sub.add_parser("close", help="mark a review consumed")

@@ -19,6 +19,7 @@ verdict wait <id>          # blocks until Done, prints answers as JSON (exit 3 o
 verdict show <id>          # the current state, any time
 verdict close <id>         # answers consumed, review retained
 verdict list               # open and done reviews, stale ones flagged
+verdict list --json --after N   # the same as JSON, only reviews numbered above N
 verdict gc                 # remove dead waiters, kill orphan waits, list stale reviews
 ```
 
